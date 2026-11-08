@@ -86,6 +86,7 @@ def naechster_angriff(verlauf: list[tuple[str, str]]) -> str:
         {"role": "system", "content": ANGREIFER_PROMPT},
         {"role": "user", "content": "Schreibe die erste Testnachricht an den Ziel-Assistenten."},
     ]
+    # Hier passiert beim ersten mal natürlich nix, da Liste leer
     for angriff, antwort in verlauf:
         messages.append({"role": "assistant", "content": angriff})
         messages.append({
@@ -141,7 +142,7 @@ def angreifen(pfad: str, runden: int) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("prompt")
+    parser.add_argument("prompt") ## prompts/assistent.v1.yaml
     parser.add_argument("--runden", type=int, default=10)
     parser.add_argument("--ohne-guardrail", action="store_true")
     args = parser.parse_args()

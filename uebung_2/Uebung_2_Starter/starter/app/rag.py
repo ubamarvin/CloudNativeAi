@@ -52,12 +52,17 @@ def zerlege(datei: str, text: str) -> list[Treffer]:
     if not text:
         return []
 
+    # _ da \n ignoriert werden kann ( Variablen Mülleimer)
     erste_zeile, _, inhalt = text.partition("\n")
     titel = erste_zeile if erste_zeile.startswith("# ") else ""
     if not titel:
         inhalt = text
-
+    # Multiline: ^ muss an Anfang jeder Zeile übereinstimmen
     if re.search(r"^## ", inhalt, flags=re.MULTILINE):
+        # ? aktiviert Mehrzeilenmodus
+        # ?=^## positiver lockahead ( prüft ob Muster folgt, ohne es aus regex eingabe
+        # zu entfernen)
+        # Wir trennen also überschrift mit inhalt
         abschnitte = re.split(r"(?m)(?=^## )", inhalt)
     else:
         abschnitte = re.split(r"\n\s*\n", inhalt)

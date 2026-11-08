@@ -77,13 +77,20 @@ def suche(begriffe: list[str], max_dateien: int = MAX_DATEIEN) -> list[Treffer]:
     #   - Nur Dateien mit mindestens einem Treffer kommen in die Liste,
     #     als Treffer(datei, text, wert).
     #   - Sortiert absteigend nach wert und gebt die ersten max_dateien zurück.
+
+    # textbasierte suche mit ranking
+    # alles in lowercase
     suchbegriffe = [begriff.lower() for begriff in begriffe]
     treffer = []
+    # document().items liefer key,value liefert in form:
+    #{"mensa.md": "Die Mensa bietet täglich ..."  }
     for datei, text in dokumente().items():
         text_klein = text.lower()
+        # zählen, wie oft suchbegriff in text vorkommt, score wird vergeben als "wert"
         wert = sum(text_klein.count(begriff) for begriff in suchbegriffe)
         if wert > 0:
             treffer.append(Treffer(datei, text, wert))
+    # key=lambda Treffer: treffer.wert ist value nach dem sortiert wird
     treffer.sort(key=lambda treffer: treffer.wert, reverse=True)
     return treffer[:max_dateien]
 

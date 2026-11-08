@@ -855,6 +855,7 @@ Wenn du am Tag deiner Klausur krank bist, solltest du dich an die Telefonseelsor
 #### Aufgabe 1 · Welche Dateien findet die Wortsuche?
 
 **Antwort:** `str.count()` zählt auch Teilwörter und bewertet jedes Vorkommen gleich. Die richtige Datei `pruefungsunfaehigkeit.md` erhält nur drei Treffer für `tag` und wird verdrängt. Häufige, thematisch unpassende Wortteile bestimmen deshalb das Ergebnis.
+Im Skript VL4 steht dazu etwas..
 
 
 **Messergebnisse zu Aufgabe 2**
@@ -918,7 +919,7 @@ In Gebäude F liegt der Raum F-012 im Erdgeschoss.
 
 #### Aufgabe 3 · Warum wird F-201 übersehen?
 
-**Antwort:** Gesucht wird nach `sitzt`, `raum` und `f-201`. `praxissemester.md` enthält die richtige Angabe „Praktikantenamt, Raum F-201“, erhält aber nur zwei Punkte. `pruefungsanmeldung.md` und `raeume.md` erreichen jeweils drei Punkte durch häufige `raum`-Teilworttreffer; `nachteilsausgleich.md` liegt mit zwei Punkten wegen der stabilen alphabetischen Reihenfolge ebenfalls davor. Seltene Kennungen wie `F-201` sollten stärker zählen als allgemeine Wörter; zusätzlich wären ein Bonus für exakte Phrasen und eine Suche mit Wortgrenzen sinnvoll.
+**Antwort:** Gesucht wird nach `sitzt`, `raum` und `f-201`. `praxissemester.md` enthält die richtige Angabe „Praktikantenamt, Raum F-201“, erhält aber nur zwei Punkte. `pruefungsanmeldung.md` und `raeume.md` erreichen jeweils drei Punkte durch häufige `raum`-Teilworttreffer; `nachteilsausgleich.md` liegt mit zwei Punkten wegen der stabilen alphabetischen Reihenfolge ebenfalls davor. Seltene Kennungen wie `F-201` sollten stärker zählen als allgemeine Wörter; zusätzlich wären ein Bonus für exakte Phrasen und eine Suche mit Wortgrenzen sinnvoll. Da `F-021` in wenigen Docs vorkommt, sollte es einen höheren score bekommen
 
 #### Aufgabe 4 · Unterschiede zu einem Coding-Assistenten
 
@@ -944,6 +945,7 @@ In Gebäude F liegt der Raum F-012 im Erdgeschoss.
 
 # docker compose run --rm app rag.py "Ich bin am Tag meiner Klausur krank. Was muss ich tun?"
 
+## cosinus ähnlichkeit
   0.673  pruefungsunfaehigkeit.md   
   0.663  praxissemester.md          
   0.650  beratung.md                
