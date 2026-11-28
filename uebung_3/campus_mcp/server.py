@@ -77,17 +77,66 @@ def raum_frei(raum: str, datum: str) -> str:
             f"Belegt: {', '.join(f'{s} ({g})' for s, g in sorted(belegt.items())) or 'nichts'}.")
 
 
-# TODO 3a: Werkzeug raum_buchen
-#
-# Schreibt ein Werkzeug raum_buchen(raum, datum, uhrzeit, name), das einen
-# freien Slot für eine Person bucht und in `buchungen` einträgt.
-#  - Prüft wie raum_frei, ob Raum und Datum gültig sind.
-#  - uhrzeit muss einer der SLOTS sein, sonst Fehlermeldung mit den gültigen Slots.
-#  - Ist der Slot belegt, gebt eine Fehlermeldung zurück, die sagt, was frei ist.
-#  - Sonst eintragen und eine Bestätigung zurückgeben.
-# Fehler gebt ihr als Text zurück, der mit "Fehler:" beginnt, statt eine
-# Exception zu werfen. Das Modell liest den Text und kann sich korrigieren.
-# Der Docstring ist die Beschreibung, die das Modell sieht. Schreibt ihn sorgfältig.
+@mcp.tool()
+def raum_buchen(raum: str, datum: str, uhrzeit: str, name: str) -> str:
+    """Bucht einen freien Seminarraum für eine Person oder Lerngruppe.
+
+    raum: Raumnummer wie O-108
+    datum: Datum im Format JJJJ-MM-TT, zum Beispiel 2026-11-06
+    uhrzeit: Beginn des Zeitfensters, zum Beispiel 09:45
+    name: Name der Person oder Lerngruppe, für die gebucht wird
+
+    Prüft die Verfügbarkeit und speichert die Buchung.
+    Bereits belegte Zeitfenster können nicht erneut gebucht werden.
+    """
+
+    # Raum überprüfen
+    raum = raum.strip().upper()
+    if raum not in BELEGUNG["raeume"]:
+        return f"Fehler: Raum {raum} gibt es nicht oder er ist nicht buchbar."
+
+    # Datum überprüfen
+    try:
+        tag = _wochentag(datum)
+    except ValueError:
+        return f"Fehler: '{datum}' ist kein gültiges Datum im Format JJJJ-MM-TT."
+
+    # Wochenende überprüfen
+    if tag in ("samstag", "sonntag"):
+        return f"Fehler: {raum} ist am {tag} geschlossen."
+
+    # Uhrzeit überprüfen
+    if uhrzeit not in SLOTS:
+        return (
+            f"Fehler: Ungültige Uhrzeit {uhrzeit}. "
+            f"Erlaubte Zeitfenster: {', '.join(SLOTS)}."
+        )
+
+    # Name überprüfen
+    name = name.strip()
+    if not name:
+        return "Fehler: Ein Name für die Buchung muss angegeben werden."
+
+    # Bereits belegte Zeitfenster ermitteln
+    belegt = _belegt(raum, datum)
+
+    if uhrzeit in belegt:
+        frei = [slot for slot in SLOTS if slot not in belegt]
+
+        return (
+            f"Fehler: {raum} ist am {datum} um {uhrzeit} bereits "
+            f"belegt ({belegt[uhrzeit]}). "
+            f"Freie Zeitfenster: {', '.join(frei) or 'keine'}."
+        )
+
+    # Buchung speichern
+    buchungen[(raum, datum, uhrzeit)] = name
+
+    return (
+        f"Buchung erfolgreich: {raum} am {datum} "
+        f"um {uhrzeit} für {name}."
+    )
+
 
 
 @mcp.tool()

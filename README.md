@@ -191,3 +191,68 @@ Nach dem ersten Modellaufruf wurden beide Werkzeuge ausgeführt. Danach wurde di
 **Warum ist ein Schrittlimit wichtig?**
 
 Ein Schrittlimit verhindert, dass ein Agent endlos Werkzeuge aufruft oder sich in einer Schleife festfährt. Außerdem begrenzt es den Ressourcenverbrauch und die Anzahl der Modellaufrufe.
+
+## Teil 2 – Eigene Werkzeuge und MCP-Server
+
+### 2.1 Lokales Werkzeug `tage_bis`
+
+Ich habe in `werkzeuge.py` das Werkzeug `tage_bis(datum)` implementiert und in `LOKALE_WERKZEUGE` mit Beschreibung und JSON-Schema registriert.
+
+Das Werkzeug berechnet die Tage zwischen dem heutigen Datum und einem angegebenen Datum. Dabei berücksichtigt es `HEUTE` aus der `.env`. Ungültige Datumsangaben werden als Fehlermeldung zurückgegeben.
+
+**Testfrage:** Wie viele Tage habe ich noch, bis die Prüfungsanmeldung endet?
+
+**Trajektorie:**
+
+1. `tage_bis(datum="2026-11-10")`
+2. Werkzeugergebnis: `Bis zum 2026-11-10 sind es noch 7 Tage.`
+3. Antwort des Agenten: Die Prüfungsanmeldung endet in 7 Tagen am 10.11.2026.
+
+**Messergebnisse:**
+
+| Kennzahl | Ergebnis |
+|---|---|
+| Werkzeugaufrufe | 1 |
+| Modellaufrufe | 2 |
+| Eingabe-Tokens | 1069 |
+| Dauer | 17,3 Sekunden |
+
+**Auswertung:**
+
+Das Werkzeug hat die Datumsdifferenz korrekt berechnet. Der Agent hat allerdings weder `heute()` noch `suche_wissen()` verwendet.
+
+Er hat direkt das Datum 10.11.2026 an `tage_bis()` übergeben, ohne die Prüfungsanmeldefrist aus der Wissensbasis abzurufen. Deshalb ist nicht nachgewiesen, dass die verwendete Frist richtig ist.
+
+Eine zuverlässigere Vorgehensweise wäre, zuerst die Anmeldefrist mit `suche_wissen()` zu ermitteln und anschließend mit `tage_bis()` die verbleibenden Tage auszurechnen.
+
+### 2.3 Bestätigung für Schreibaktionen
+
+In `agent.py` wurde TODO 3b umgesetzt. Schreibende Werkzeuge wie `raum_buchen` werden nur ausgeführt, wenn die Person die Aktion im Terminal mit `j` bestätigt.
+
+**Test 1 – Buchung ablehnen**
+
+Frage: Buche mir O-108 am Freitag um 9:45 Uhr für die Lerngruppe Kim.
+
+**Trajektorie:**
+
+1. Der Agent ruft `raum_buchen(datum="2026-11-05", uhrzeit="09:45", name="Kim", raum="O-108")` auf.
+2. Das Programm fragt nach einer Bestätigung.
+3. Ich lehne mit `n` ab.
+4. Das Werkzeug wird nicht ausgeführt und gibt die Fehlermeldung `Die Buchung wurde vom Benutzer abgelehnt` zurück.
+5. Das Modell informiert mich darüber, dass die Buchung abgelehnt wurde.
+
+**Messergebnisse:**
+
+| Kennzahl | Ergebnis |
+|---|---|
+| Werkzeugaufrufe | 1 |
+| Modellaufrufe | 2 |
+| Eingabe-Tokens | 1292 |
+| Dauer | 121,7 Sekunden |
+| Buchung ausgeführt? | Nein |
+
+**Auswertung:**
+
+Die Bestätigung funktioniert. Nach der Ablehnung hat der Agent keinen weiteren Buchungsversuch unternommen.
+
+Allerdings hat er den 05.11.2026 statt des gewünschten 06.11.2026 ausgewählt. Dies zeigt, warum eine Bestätigung wichtig ist, bei der alle Buchungsargumente angezeigt werden.

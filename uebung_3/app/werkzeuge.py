@@ -81,18 +81,30 @@ def heute() -> str:
     return f"Heute ist {WOCHENTAGE[tag.weekday()]}, der {tag.isoformat()}."
 
 
-# TODO 2: ein eigenes Werkzeug tage_bis(datum)
-#
-# Sprachmodelle rechnen schlecht mit Datumsangaben. Schreibt eine Funktion
-# tage_bis(datum: str) -> str, die zurückgibt, wie viele Tage von heute
-# (siehe heute(), also auch HEUTE aus .env beachten) bis zu einem Datum im
-# Format JJJJ-MM-TT sind. Liegt das Datum in der Vergangenheit, sagt sie das.
-# Ein ungültiges Datum beantwortet sie mit einer Fehlermeldung, nicht mit
-# einer Exception.
-#
-# Tragt das Werkzeug danach in LOKALE_WERKZEUGE ein, mit Beschreibung und
-# JSON-Schema. Testet es mit:
-#   docker compose run --rm app agent.py "Wie viele Tage habe ich noch, bis die Prüfungsanmeldung endet?"
+
+def tage_bis(datum: str) -> str:
+    """Berechnet die Anzahl der Tage bis zu einem Datum im Format JJJJ-MM-TT."""
+    try:
+        ziel = date.fromisoformat(datum)
+    except ValueError:
+        return "Fehler: Das Datum muss im Format JJJJ-MM-TT angegeben werden."
+
+    aktuell = (
+        date.fromisoformat(os.environ["HEUTE"])
+        if os.environ.get("HEUTE")
+        else date.today()
+    )
+
+    differenz = (ziel - aktuell).days
+
+    if differenz < 0:
+        return f"Das Datum {datum} liegt {abs(differenz)} Tage in der Vergangenheit."
+
+    if differenz == 0:
+        return f"Das Datum {datum} ist heute."
+
+    return f"Bis zum {datum} sind es noch {differenz} Tage."
+
 
 
 LOKALE_WERKZEUGE = [
@@ -130,6 +142,27 @@ LOKALE_WERKZEUGE = [
         parameter={"type": "object", "properties": {}},
         funktion=heute,
     ),
+
+    Werkzeug(
+        name="tage_bis",
+        beschreibung=(
+            "Berechnet, wie viele Tage von heute bis zu einem angegebenen "
+            "Datum verbleiben. Verwende dieses Werkzeug für Fristen "
+            "und Datumsberechnungen. Das Datum muss im Format JJJJ-MM-TT sein."
+        ),
+        parameter={
+            "type": "object",
+            "properties": {
+                "datum": {
+                    "type": "string",
+                    "description": "Zieldatum im Format JJJJ-MM-TT, z. B. 2026-11-10",
+                },
+            },
+            "required": ["datum"],
+        },
+        funktion=tage_bis,
+    ),
+
 ]
 
 
