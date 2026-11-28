@@ -93,6 +93,21 @@ def heute() -> str:
 # Tragt das Werkzeug danach in LOKALE_WERKZEUGE ein, mit Beschreibung und
 # JSON-Schema. Testet es mit:
 #   docker compose run --rm app agent.py "Wie viele Tage habe ich noch, bis die Prüfungsanmeldung endet?"
+def tage_bis(datum: str) -> str:
+    """Berechnet die Anzahl der Tage zwischen heute und einem angegebenen Datum."""
+    try:
+        ziel = date.fromisoformat(datum)
+        heute_datum = date.fromisoformat(heute().split()[-1].rstrip("."))
+
+        differenz = (ziel - heute_datum).days
+
+        if differenz < 0:
+            return f"Das Datum liegt {-differenz} Tage in der Vergangenheit."
+
+        return f"Noch {differenz} Tage."
+
+    except ValueError:
+        return "Fehler: Ungültiges Datum. Erwartet: JJJJ-MM-TT."
 
 
 LOKALE_WERKZEUGE = [
@@ -129,6 +144,26 @@ LOKALE_WERKZEUGE = [
         beschreibung="Gibt das heutige Datum und den Wochentag zurück.",
         parameter={"type": "object", "properties": {}},
         funktion=heute,
+    ),
+    Werkzeug(
+        name="tage_bis",
+        beschreibung=(
+            "Berechnet die Anzahl der Tage zwischen heute und einem angegebenen Datum. "
+            "Berücksichtigt HEUTE aus der .env-Datei. "
+            "Meldet, wenn das Datum in der Vergangenheit liegt oder ungültig ist. "
+            "Verwende dieses Werkzeug für die Berechnung von Fristen."
+        ),
+        parameter={
+            "type": "object",
+            "properties": {
+                "datum": {
+                    "type": "string",
+                    "description": "Zieldatum im Format JJJJ-MM-TT, z. B. 2026-12-15"
+                }
+            },
+        "required": ["datum"]
+        },
+        funktion=tage_bis,
     ),
 ]
 

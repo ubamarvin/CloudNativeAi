@@ -77,11 +77,16 @@ def werkzeug_ausfuehren(aufruf, verzeichnis: dict[str, Werkzeug], bestaetigen=fr
 
     werkzeug = verzeichnis[name]
 
+
     # TODO 3b: Schreibende Werkzeuge nur nach Bestätigung ausführen
     #
     # Ist werkzeug.schreibend gesetzt, fragt zuerst bestaetigen(werkzeug, argumente).
     # Sagt die Person nein, führt das Werkzeug NICHT aus und gebt einen Schritt
     # mit fehler="abgelehnt" und einer klaren Nachricht an das Modell zurück.
+    if werkzeug.schreibend:
+        if not bestaetigen(werkzeug,argumente):
+            return Schritt(name, argumente, f"Fehler: Werkzeug {werkzeug} abgelegt. Benutze ein anderes")
+    
 
     try:
         ergebnis = str(werkzeug.funktion(**argumente))
@@ -100,6 +105,7 @@ def agent(
     bestaetigen=fragen,
     zeigen: bool = False,
 ) -> Ergebnis:
+    
     verzeichnis = {w.name: w for w in werkzeuge}
     tools = [w.als_tool() for w in werkzeuge]
     nachrichten = prompt.nachrichten(aufgabe)
@@ -120,8 +126,36 @@ def agent(
     #     werkzeug_ausfuehren() ausführen, den Schritt in ergebnis.schritte
     #     speichern, bei zeigen=True mit zeige_schritt() ausgeben und das
     #     Ergebnis als {"role": "tool", "tool_call_id": aufruf.id,
-    #     "content": schritt.ergebnis} anhängen.
+    #     "content": schritt.ergebnis} anhängen.age.prompt_tokens)
+    #     und ausgabe_tokens (usage.completion_tokens) in `ergebnis` mit.
+    #  2. Hat die Antwort keine tool_calls, ist ihr Text die Antwo
     # Wer hier ankommt, hat das Limit erreicht: der Code darunter bricht ab.
+    for _ in range(max_schritte):
+        antwort = client.chat.completions.create(
+        model=MODEL, messages=nachrichten, tools=tools, temperature=prompt.temperature, max_tokens=500)
+        nachricht = antwort.choices[0].message
+        ergebnis.modellaufrufe += 1
+        ergebnis.eingabe_tokens += antwort.usage.prompt_tokens
+        ergebnis.ausgabe_tokens += antwort.usage.completion_tokens
+        
+        if not nachricht.tool_calls: # keine Aktion: fertig
+            ergebnis.antwort = nachricht.content or ""
+            ergebnis.sekunden = time.perf_counter() - start
+            return ergebnis
+        
+        nachrichten.append(nachricht.model_dump(exclude_none=True)) # Aufrufe in den Verlauf
+        for aufruf in nachricht.tool_calls:
+            schritt = werkzeug_ausfuehren(aufruf, verzeichnis, bestaetigen)
+            ergebnis.schritte.append(schritt)
+
+            if zeigen:
+                zeige_schritt(schritt)
+
+            nachrichten.append({ ## Tool ergebnisse ebenfalls in den verlauf
+                "role": "tool",
+                "tool_call_id": aufruf.id, 
+                "content": schritt.ergebnis})
+        #return "Abgebrochen: Schrittlimit erreicht.
 
     ergebnis.antwort = f"Abgebrochen nach {max_schritte} Modellaufrufen ohne Antwort."
     ergebnis.abgebrochen = True

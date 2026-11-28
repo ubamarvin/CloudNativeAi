@@ -81,13 +81,40 @@ def raum_frei(raum: str, datum: str) -> str:
 #
 # Schreibt ein Werkzeug raum_buchen(raum, datum, uhrzeit, name), das einen
 # freien Slot für eine Person bucht und in `buchungen` einträgt.
-#  - Prüft wie raum_frei, ob Raum und Datum gültig sind.
 #  - uhrzeit muss einer der SLOTS sein, sonst Fehlermeldung mit den gültigen Slots.
 #  - Ist der Slot belegt, gebt eine Fehlermeldung zurück, die sagt, was frei ist.
 #  - Sonst eintragen und eine Bestätigung zurückgeben.
 # Fehler gebt ihr als Text zurück, der mit "Fehler:" beginnt, statt eine
 # Exception zu werfen. Das Modell liest den Text und kann sich korrigieren.
 # Der Docstring ist die Beschreibung, die das Modell sieht. Schreibt ihn sorgfältig.
+@mcp.tool()
+def raum_buchen(raum: str, datum: str, uhrzeit: str, name: str) -> str:
+    """Bucht einen freien Seminarraum für eine Person.raum: 
+    Raumnummer, z. B. O-108 datum: Datum im Format JJJJ-MM-TT uhrzeit: Erlaubter Zeitslot, z. B. 09:45
+    name: Name der buchenden Person """
+#  - Prüft wie raum_frei, ob Raum und Datum gültig sind.
+    raum = raum.strip().upper()
+    if raum not in BELEGUNG["raeume"]:
+        return f"Fehler: Raum {raum} gibt es nicht oder er ist nicht buchbar. Nutze raeume_auflisten."
+    try:
+        tag = _wochentag(datum)
+    except ValueError:
+        return f"Fehler: '{datum}' ist kein Datum im Format JJJJ-MM-TT."
+    if tag in ("samstag", "sonntag"):
+            return f"{raum} ist am {tag} geschlossen."
+#   - uhrzeit muss einer der SLOTS sein, sonst Fehlermeldung mit den gültigen Slots.
+    if uhrzeit not in SLOTS:
+        return f"Fehler: '{uhrzeit}' nicht in {SLOTS}"
+    #if slot taken -> errorSolutionMessage
+    belegt = _belegt(raum, datum)
+    if uhrzeit in belegt:
+        frei = [slot for slot in SLOTS if slot not in belegt]
+        return f"Fehler: {uhrzeit} ist bereits belegt. Frei sind: {', '.join(frei)}"
+    #else enter booking and return confirmation
+    # Buchungen von Studierenden: {(raum, datum, slot): name}
+    buchungen[(raum, datum, uhrzeit)] = name
+    return f"Raum : {raum} ist am {datum} um {uhrzeit} für {name} gebucht"
+
 
 
 @mcp.tool()
