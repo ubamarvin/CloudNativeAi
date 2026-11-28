@@ -256,3 +256,41 @@ Frage: Buche mir O-108 am Freitag um 9:45 Uhr für die Lerngruppe Kim.
 Die Bestätigung funktioniert. Nach der Ablehnung hat der Agent keinen weiteren Buchungsversuch unternommen.
 
 Allerdings hat er den 05.11.2026 statt des gewünschten 06.11.2026 ausgewählt. Dies zeigt, warum eine Bestätigung wichtig ist, bei der alle Buchungsargumente angezeigt werden.
+
+#### Test 2 – Buchung bestätigen
+
+**Frage:** Buche Raum O-108 am 06.11.2026 um 09:45 Uhr für die Lerngruppe Kim.
+
+**Trajektorie:**
+
+1. Der Agent ruft `raum_buchen(datum="2026-11-06", uhrzeit="09:45", name="Kim", raum="O-108")` auf.
+2. Das Programm fragt nach einer Bestätigung.
+3. Ich bestätige die Buchung mit `j`.
+4. Der MCP-Server meldet: `Buchung erfolgreich: O-108 am 2026-11-06 um 09:45 für Kim.`
+5. Das Sprachmodell antwortet trotzdem mit `Dazu habe ich keine Information.`
+
+**Messergebnisse:**
+
+| Kennzahl | Ergebnis |
+|---|---|
+| Werkzeugaufrufe | 1 |
+| Modellaufrufe | 2 |
+| Eingabe-Tokens | 1311 |
+| Dauer | 70,3 Sekunden |
+| Buchung erfolgreich? | Ja |
+| Modellantwort korrekt? | Nein |
+
+**Auswertung:**
+
+Die Bestätigungsfunktion funktioniert sowohl bei einer Ablehnung als auch bei einer Zustimmung. Nach der Bestätigung wurde die Buchung im MCP-Server erfolgreich gespeichert.
+
+Allerdings hat das Sprachmodell die erfolgreiche Buchung nicht richtig wiedergegeben. Es antwortete, dass es keine Informationen habe, obwohl das Werkzeug die Buchung bestätigt hatte. Dies zeigt, dass eine korrekte Werkzeugausführung nicht automatisch zu einer korrekten Modellantwort führt.
+
+#### Aufgabe 2 – Erkennung schreibender Werkzeuge
+
+In `mcp_werkzeuge.py` werden schreibende Werkzeuge anhand ihres Namens erkannt. Dafür wird überprüft, ob der Werkzeugname mit bestimmten Begriffen wie `raum_buchen`, `buche`, `loesche` oder `sende` beginnt.
+
+Das ist nicht besonders zuverlässig, weil ein schreibendes Werkzeug auch anders heißen könnte und dann keine Bestätigung verlangen würde.
+
+Besser wäre es, wenn der MCP-Server diese Information über Tool Annotations bereitstellt. Damit könnte der Client erkennen, ob ein Werkzeug nur Daten liest oder auch verändert. Für sicherheitskritische Aktionen sollte zusätzlich eine eigene Prüfung erfolgen.
+
