@@ -294,3 +294,171 @@ Das ist nicht besonders zuverlässig, weil ein schreibendes Werkzeug auch anders
 
 Besser wäre es, wenn der MCP-Server diese Information über Tool Annotations bereitstellt. Damit könnte der Client erkennen, ob ein Werkzeug nur Daten liest oder auch verändert. Für sicherheitskritische Aktionen sollte zusätzlich eine eigene Prüfung erfolgen.
 
+
+## Teil 3 – Verbessern und messen
+
+### 3.1 Verbesserung des System-Prompts
+
+Ich habe eine neue Prompt-Version `agent.v2.yaml` erstellt. Die ursprüngliche Version `agent.v1.yaml` wurde nicht verändert.
+
+In Version 2 habe ich zusätzliche Regeln zur Werkzeugauswahl, Datumsberechnung, Wissenssuche und Fehlerbehandlung ergänzt. Außerdem wurden zwei Beispielabläufe für eine Mensafrage und die Prüfungsanmeldung hinzugefügt.
+
+**Messbefehl:**
+
+```bash
+docker compose run --rm app messen.py prompts/agent.v1.yaml prompts/agent.v2.yaml
+```
+
+**Ergebnisse mit llama3.2:3b (13 Aufgaben):**
+
+| Variante | Antwort | Werkz. | ungültig | Fehler | Abbruch | Aufrufe Ø | Modell Ø | Tokens Ø | Dauer Ø |
+|---|---|---|---|---|---|---|---|---|---|---|
+| agent.v1.yaml | 1/13 | 9/13 | 0 | 5 | 0 | 0,9 | 1,9 | 1269 | 12,1 s |
+| agent.v2.yaml | 1/13 | 9/13 | 0 | 5 | 0 | 0,9 | 1,9 | 2338 | 15,7 s |
+
+**Richtige Antworten nach Aufgabentyp:**
+
+| Variante | datum | direkt | wissen | mehrschritt | schreibend | ohne | fehlt |
+|---|---|---|---|---|---|---|---|
+| agent.v1.yaml | 0/4 | 1/1 | 0/4 | 0/1 | 0/1 | 0/1 | 0/1 |
+| agent.v2.yaml | 0/4 | 1/1 | 0/4 | 0/1 | 0/1 | 0/1 | 0/1 |
+
+**Auswertung:**
+
+Der neue Prompt hat in dieser Messung keine Verbesserung gebracht. Beide Versionen konnten nur eine von 13 Aufgaben richtig beantworten.
+
+Version 2 benötigt deutlich mehr Eingabe-Tokens und ist langsamer. Bei Datumsfragen und der Werkzeugauswahl macht das Modell weiterhin Fehler.
+
+Ein ausführlicherer Prompt allein reicht bei `llama3.2:3b` offenbar nicht aus, um zuverlässige Ergebnisse zu erzielen. Deshalb probiere ich als zweite Verbesserung fehlertolerantere Werkzeuge aus.
+
+### 3.2 Verbesserung der MCP-Werkzeuge (Poka-Yoke)
+
+Als zweite Verbesserung habe ich die MCP-Werkzeuge `raum_frei`, `raum_buchen` und `mensa_speiseplan` fehlertoleranter gemacht.
+
+Dafür wurde die Funktion `_datum_normalisieren()` ergänzt. Sie wandelt relative Datumsangaben wie `heute`, `morgen` und Wochentage in ein konkretes Datum um. Eine angehängte Uhrzeit wird ignoriert.
+
+Dadurch führen solche Eingaben nicht mehr automatisch zu einem Werkzeugfehler.
+
+**Messbefehl:**
+
+```bash
+docker compose run --rm app messen.py prompts/agent.v1.yaml
+```
+
+**Messergebnisse nach Poka-Yoke (llama3.2:3b):**
+
+| Variante | Antwort | Werkz. | ungültig | Fehler | Abbruch | Aufrufe Ø | Modell Ø | Tokens Ø | Dauer Ø |
+|---|---|---|---|---|---|---|---|---|---|
+| agent.v1.yaml | 4/13 | 10/13 | 0 | 0 | 0 | 0,8 | 1,8 | 1293 | 11,8 s |
+
+**Richtige Antworten nach Aufgabentyp:**
+
+| Variante | datum | direkt | wissen | mehrschritt | schreibend | ohne | fehlt |
+|---|---|---|---|---|---|---|---|
+| agent.v1.yaml | 2/4 | 1/1 | 1/4 | 0/1 | 0/1 | 0/1 | 0/1 |
+
+**Vergleich mit der vorherigen Messung:**
+
+Vor Poka-Yoke wurden 1 von 13 Aufgaben richtig beantwortet und fünf Werkzeugfehler registriert. Nach der Verbesserung waren es 4 von 13 richtigen Antworten und keine Werkzeugfehler mehr.
+
+Die fehlertoleranteren Werkzeuge haben insbesondere die Datumsverarbeitung verbessert. Allerdings interpretiert das Sprachmodell die erhaltenen Ergebnisse teilweise weiterhin falsch.
+
+Beispielsweise meldete `raum_buchen` eine erfolgreiche Buchung, aber der Agent antwortete trotzdem mit „Dazu habe ich keine Information“.
+
+**Fazit:**
+
+Die Werkzeugverbesserung war in diesem Messlauf erfolgreicher als die Prompt-Verbesserung. Poka-Yoke reduziert Fehler bei den Werkzeugargumenten, kann aber Fehler bei der Interpretation der Ergebnisse nicht vollständig verhindern.
+
+### 3.3 Vergleich zwischen Agent und Workflow
+
+Nach der Verbesserung der MCP-Werkzeuge habe ich die beiden Agent-Prompts und den festen Routing-Workflow miteinander verglichen.
+
+**Messbefehl:**
+
+```bash
+docker compose run --rm app messen.py prompts/agent.v1.yaml prompts/agent.v2.yaml workflow
+```
+
+**Messergebnisse mit llama3.2:3b:**
+
+| Variante | Antwort | Werkz. | ungültig | Fehler | Abbruch | Aufrufe Ø | Modell Ø | Tokens Ø | Dauer Ø |
+|---|---|---|---|---|---|---|---|---|---|
+| agent.v1.yaml | 4/13 | 10/13 | 0 | 0 | 0 | 0,8 | 1,8 | 1293 | 12,8 s |
+| agent.v2.yaml | 4/13 | 9/13 | 0 | 4 | 0 | 0,9 | 1,9 | 2377 | 21,0 s |
+| workflow | 5/13 | 8/13 | 0 | 3 | 0 | 0,8 | 2,0 | 461 | 7,1 s |
+
+**Richtige Antworten nach Aufgabentyp:**
+
+| Variante | datum | direkt | wissen | mehrschritt | schreibend | ohne | fehlt |
+|---|---|---|---|---|---|---|---|
+| agent.v1.yaml | 2/4 | 1/1 | 1/4 | 0/1 | 0/1 | 0/1 | 0/1 |
+| agent.v2.yaml | 1/4 | 1/1 | 0/4 | 0/1 | 1/1 | 0/1 | 1/1 |
+| workflow | 2/4 | 0/1 | 1/4 | 0/1 | 0/1 | 1/1 | 1/1 |
+
+**Auswertung:**
+
+Der Workflow hat mit 5 von 13 richtigen Antworten etwas besser abgeschnitten als beide Agent-Versionen mit jeweils 4 von 13.
+
+Besonders bei Aufgaben ohne benötigtes Werkzeug oder mit fehlenden Informationen war der Workflow besser. Bei direkten Fragen waren dagegen beide Agenten erfolgreich.
+
+Der Unterschied liegt darin, dass der Workflow feste Abläufe verwendet, während der Agent selbstständig entscheidet, welche Werkzeuge er benötigt. Dadurch ist der Agent flexibler, kann aber auch falsche Entscheidungen treffen.
+
+Der Workflow war mit durchschnittlich 461 Eingabe-Tokens und 7,1 Sekunden deutlich sparsamer und schneller. Agent v2 benötigte dagegen 2377 Tokens und 21,0 Sekunden pro Aufgabe.
+
+Trotz der Verbesserungen konnten alle Varianten die mehrschrittige Aufgabe nicht korrekt lösen. Außerdem macht das Sprachmodell weiterhin Fehler bei der Interpretation von Werkzeugergebnissen.
+
+**Zwischenfazit:**
+
+Für einfache, vorhersehbare Aufgaben erscheint der Workflow sinnvoller. Für Aufgaben, bei denen die benötigten Schritte vorher nicht feststehen, bietet ein Agent mehr Flexibilität. Die bisherige Messung zeigt aber, dass `llama3.2:3b` nicht besonders zuverlässig arbeitet.
+
+### 3.4 Vergleich mit qwen2.5:3b und Beantwortung der Aufgaben
+
+Zusätzlich zu `llama3.2:3b` wurden alle drei Varianten mit `qwen2.5:3b` getestet.
+
+**Messbefehl:**
+
+```bash
+docker compose run --rm -e LLM_MODEL=qwen2.5:3b app messen.py prompts/agent.v1.yaml prompts/agent.v2.yaml workflow
+```
+
+**Messergebnisse mit qwen2.5:3b:**
+
+| Variante | Antwort | Werkz. | ungültig | Fehler | Abbruch | Aufrufe Ø | Modell Ø | Tokens Ø | Dauer Ø |
+|---|---|---|---|---|---|---|---|---|---|
+| agent.v1.yaml | 5/13 | 8/13 | 0 | 1 | 0 | 0,6 | 1,6 | 1741 | 6,2 s |
+| agent.v2.yaml | 7/13 | 8/13 | 0 | 0 | 0 | 0,5 | 1,5 | 2513 | 6,3 s |
+| workflow | 2/13 | 7/13 | 0 | 2 | 0 | 0,8 | 2,0 | 429 | 4,8 s |
+
+**Richtige Antworten nach Aufgabentyp:**
+
+| Variante | datum | direkt | wissen | mehrschritt | schreibend | ohne | fehlt |
+|---|---|---|---|---|---|---|---|
+| agent.v1.yaml | 2/4 | 1/1 | 0/4 | 0/1 | 1/1 | 0/1 | 1/1 |
+| agent.v2.yaml | 4/4 | 1/1 | 0/4 | 0/1 | 1/1 | 0/1 | 1/1 |
+| workflow | 1/4 | 0/1 | 0/4 | 0/1 | 0/1 | 0/1 | 1/1 |
+
+#### Aufgabe 1 – Welcher Hebel hat am meisten gebracht?
+
+Die Prompt-Verbesserung brachte bei Qwen den größten Vorteil bei Datumsfragen. Mit `agent.v1.yaml` wurden 2 von 4 Datumsaufgaben gelöst, mit `agent.v2.yaml` alle 4. Bei Llama brachte der längere Prompt dagegen keine höhere Gesamtzahl richtiger Antworten.
+
+Durch Poka-Yoke konnten die Werkzeuge relative Datumsangaben wie `heute`, `morgen` und `Freitag` direkt verarbeiten. Bei Llama v1 verbesserte sich die Trefferzahl im Vergleichslauf von 1/13 auf 4/13, während die Werkzeugfehler von fünf auf null zurückgingen. Wegen möglicher Schwankungen lässt sich die Verbesserung nicht vollständig isoliert auf Poka-Yoke zurückführen.
+
+#### Aufgabe 2 – Wann gewinnt der Workflow, wann der Agent?
+
+Bei Llama erreichte der Workflow 5/13 richtige Antworten und war damit knapp besser als beide Agenten mit jeweils 4/13. Besonders bei Aufgaben ohne notwendiges Werkzeug oder mit fehlenden Informationen schnitt er besser ab.
+
+Bei Qwen war dagegen `agent.v2.yaml` mit 7/13 deutlich erfolgreicher als der Workflow mit 2/13. Der Agent war besonders bei Datumsfragen, direkten Fragen und der Buchungsaufgabe überlegen.
+
+Der Workflow verwendet feste Abläufe und ist dadurch schneller und sparsamer, kann aber nicht flexibel auf jede Situation reagieren. Der Agent kann selbst Werkzeuge auswählen und weitere Schritte durchführen, trifft dabei allerdings manchmal falsche Entscheidungen.
+
+#### Aufgabe 3 – Welches Modell würden wir wählen?
+
+Für den Agenten würde ich `qwen2.5:3b` mit `agent.v2.yaml` verwenden. Diese Kombination erreichte mit 7/13 richtigen Antworten das beste Ergebnis aller getesteten Varianten und benötigte durchschnittlich 6,3 Sekunden pro Aufgabe.
+
+Für den Workflow würde ich `llama3.2:3b` wählen. Damit erreichte der Workflow 5/13 richtige Antworten, während Qwen nur 2/13 schaffte. Der Llama-Workflow benötigte durchschnittlich 461 Eingabe-Tokens und 7,1 Sekunden.
+
+Insgesamt bleibt die Zuverlässigkeit beider Modelle begrenzt. Besonders bei Wissensfragen und mehrschrittigen Aufgaben müssen die Ergebnisse weiterhin kritisch überprüft werden.
+
+#### Aufgabe 4 – Großes Modell aus der Academic Cloud
+
+Dieser Zusatzvergleich wurde bisher nicht durchgeführt. Er setzt einen Zugang zur Academic Cloud voraus.

@@ -11,7 +11,9 @@ Buchungen landen nur im Arbeitsspeicher und sind nach einem Neustart weg.
 """
 
 import json
-from datetime import date
+import os
+import re
+from datetime import date, timedelta
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -36,6 +38,42 @@ def _wochentag(datum: str) -> str:
     return WOCHENTAGE[date.fromisoformat(datum).weekday()]
 
 
+def _datum_normalisieren(datum: str) -> str:
+    """Wandelt heute, morgen und Wochentage in JJJJ-MM-TT um."""
+
+    datum = datum.strip().lower()
+
+    # Angehaengte Uhrzeit entfernen, z. B. "Freitag 09:45"
+    datum = re.sub(r"\s+\d{1,2}:\d{2}$", "", datum)
+
+    # Festgelegtes Testdatum oder echtes Datum verwenden
+    heute = (
+        date.fromisoformat(os.environ["HEUTE"])
+        if os.environ.get("HEUTE")
+        else date.today()
+    )
+
+    if datum == "heute":
+        return heute.isoformat()
+
+    if datum == "morgen":
+        return (heute + timedelta(days=1)).isoformat()
+
+    if datum in WOCHENTAGE:
+        ziel_tag = WOCHENTAGE.index(datum)
+        differenz = (ziel_tag - heute.weekday()) % 7
+        return (heute + timedelta(days=differenz)).isoformat()
+
+    # Bereits konkretes Datum pruefen
+    ziel = date.fromisoformat(datum)
+
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", datum):
+        raise ValueError("Ungueltiges Datumsformat")
+
+    return ziel.isoformat()
+
+
+
 def _belegt(raum: str, datum: str) -> dict[str, str]:
     """Alle belegten Slots eines Raums an einem Datum, mit Grund."""
     plan = BELEGUNG["raeume"].get(raum, {})
@@ -54,27 +92,37 @@ def raeume_auflisten() -> str:
               for r, info in BELEGUNG["raeume"].items()]
     return "\n".join(zeilen)
 
-
 @mcp.tool()
 def raum_frei(raum: str, datum: str) -> str:
-    """Zeigt, in welchen Zeitfenstern ein Seminarraum an einem Tag frei ist.
+    """Zeigt, in welchen Zeitfenstern ein Seminarraum frei ist.
 
-    raum: Raumnummer wie O-108 (Gebäude, Bindestrich, Nummer)
-    datum: Datum im Format JJJJ-MM-TT, zum Beispiel 2026-11-05
+    raum: Raumnummer wie O-108
+    datum: JJJJ-MM-TT, heute, morgen oder Wochentag wie Freitag.
+           Eine angehängte Uhrzeit wird ignoriert.
     """
     raum = raum.strip().upper()
+
     if raum not in BELEGUNG["raeume"]:
         return f"Fehler: Raum {raum} gibt es nicht oder er ist nicht buchbar. Nutze raeume_auflisten."
+
     try:
+        datum = _datum_normalisieren(datum)
         tag = _wochentag(datum)
     except ValueError:
-        return f"Fehler: '{datum}' ist kein Datum im Format JJJJ-MM-TT."
+        return f"Fehler: '{datum}' ist keine gültige Datumsangabe."
+
     if tag in ("samstag", "sonntag"):
         return f"{raum} ist am {tag} geschlossen."
+
     belegt = _belegt(raum, datum)
     frei = [s for s in SLOTS if s not in belegt]
-    return (f"{raum} am {datum} ({tag}): frei um {', '.join(frei) or 'keinem Slot'}. "
-            f"Belegt: {', '.join(f'{s} ({g})' for s, g in sorted(belegt.items())) or 'nichts'}.")
+
+    return (
+        f"{raum} am {datum} ({tag}): "
+        f"frei um {', '.join(frei) or 'keinem Slot'}. "
+        f"Belegt: {', '.join(f'{s} ({g})' for s, g in sorted(belegt.items())) or 'nichts'}."
+    )
+
 
 
 @mcp.tool()
@@ -82,7 +130,8 @@ def raum_buchen(raum: str, datum: str, uhrzeit: str, name: str) -> str:
     """Bucht einen freien Seminarraum für eine Person oder Lerngruppe.
 
     raum: Raumnummer wie O-108
-    datum: Datum im Format JJJJ-MM-TT, zum Beispiel 2026-11-06
+    datum: Datum als JJJJ-MM-TT, "heute", "morgen" oder Wochentag
+       wie "Freitag". Eine angehängte Uhrzeit wird ignoriert.
     uhrzeit: Beginn des Zeitfensters, zum Beispiel 09:45
     name: Name der Person oder Lerngruppe, für die gebucht wird
 
@@ -97,9 +146,10 @@ def raum_buchen(raum: str, datum: str, uhrzeit: str, name: str) -> str:
 
     # Datum überprüfen
     try:
+        datum = _datum_normalisieren(datum)
         tag = _wochentag(datum)
     except ValueError:
-        return f"Fehler: '{datum}' ist kein gültiges Datum im Format JJJJ-MM-TT."
+        return f"Fehler: '{datum}' ist keine gültige Datumsangabe."
 
     # Wochenende überprüfen
     if tag in ("samstag", "sonntag"):
@@ -143,12 +193,14 @@ def raum_buchen(raum: str, datum: str, uhrzeit: str, name: str) -> str:
 def mensa_speiseplan(datum: str) -> str:
     """Speiseplan der Mensa (Gebäude M) für einen Tag, mit Preisen für Studierende.
 
-    datum: Datum im Format JJJJ-MM-TT, zum Beispiel 2026-11-05
+    datum: Datum als JJJJ-MM-TT, "heute", "morgen" oder Wochentag
+       wie "Freitag". Eine angehängte Uhrzeit wird ignoriert.
     """
     try:
+        datum = _datum_normalisieren(datum)
         tag = _wochentag(datum)
     except ValueError:
-        return f"Fehler: '{datum}' ist kein Datum im Format JJJJ-MM-TT."
+        return f"Fehler: '{datum}' ist keine gültige Datumsangabe."
     gerichte = SPEISEPLAN.get(tag)
     if not gerichte:
         return f"Am {tag} ({datum}) hat die Mensa geschlossen."
