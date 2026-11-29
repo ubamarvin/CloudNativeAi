@@ -343,7 +343,7 @@ docker compose run --rm app messen.py prompts/agent.v1.yaml prompts/agent.v2.yam
 **Ergebnisse mit llama3.2:3b (13 Aufgaben):**
 
 | Variante | Antwort | Werkz. | ungültig | Fehler | Abbruch | Aufrufe Ø | Modell Ø | Tokens Ø | Dauer Ø |
-|---|---|---|---|---|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|---|---|---|
 | agent.v1.yaml | 1/13 | 9/13 | 0 | 5 | 0 | 0,9 | 1,9 | 1269 | 12,1 s |
 | agent.v2.yaml | 1/13 | 9/13 | 0 | 5 | 0 | 0,9 | 1,9 | 2338 | 15,7 s |
 
