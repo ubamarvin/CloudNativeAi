@@ -127,6 +127,29 @@ def supervisor(aufgabe: str, werkzeuge: list[Werkzeug], bestaetigen=fragen, zeig
     #     messen.py nur den Supervisor, und der Vergleich ist geschönt.
     teilantworten = []
 
+    for a in plan.auftraege:
+        # Passenden Spezialisten auswählen und ausführen
+        e = AGENTEN[a.spezialist](
+            a.auftrag,
+            werkzeuge,
+            bestaetigen=bestaetigen,
+            zeigen=zeigen
+        )
+
+        # Antwort des Spezialisten sammeln
+        teilantworten.append((a.spezialist, e.antwort))
+
+        # Werkzeugaufrufe und Messwerte übernehmen
+        gesamt.schritte.extend(e.schritte)
+        gesamt.modellaufrufe += e.modellaufrufe
+        gesamt.eingabe_tokens += e.eingabe_tokens
+        gesamt.ausgabe_tokens += e.ausgabe_tokens
+
+        # Abbruchstatus übernehmen
+        if e.abgebrochen:
+            gesamt.abgebrochen = True
+
+
     if not teilantworten:
         gesamt.antwort = plan.antwort or "Dazu habe ich keine Information."
     elif len(teilantworten) == 1:

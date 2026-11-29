@@ -462,3 +462,338 @@ Insgesamt bleibt die Zuverlässigkeit beider Modelle begrenzt. Besonders bei Wis
 #### Aufgabe 4 – Großes Modell aus der Academic Cloud
 
 Dieser Zusatzvergleich wurde bisher nicht durchgeführt. Er setzt einen Zugang zur Academic Cloud voraus.
+
+## Teil 4 – Orchestrierung, Memory und Supervisor
+
+### 4.1 Zustand und Checkpoint (TODO 4a)
+
+In `sitzung.py` wurden die Funktionen `speichern()` und `laden()` implementiert. Die Sitzung wird als JSON-Datei im Ordner `sitzungen/` gespeichert.
+
+Beim Speichern wird zuerst eine temporäre Datei geschrieben und anschließend mit `Path.replace()` zum eigentlichen Checkpoint umbenannt. Dadurch wird verhindert, dass ein bestehender Checkpoint beim Schreiben nur teilweise überschrieben wird.
+
+In `orchestrator.py` wurde ergänzt, dass nach jedem Zustandsübergang ein Checkpoint gespeichert wird. Beim nächsten Programmstart wird eine vorhandene Sitzung geladen oder eine neue angelegt.
+
+**Test:**
+
+```bash
+docker compose run --rm app orchestrator.py --sitzung kim "Ist O-108 am Freitag um 14 Uhr frei?"
+docker compose run --rm app orchestrator.py --sitzung kim "Und um 9:45?"
+```
+
+**Ergebnisse:**
+
+| Messwert | Erste Frage | Zweite Frage |
+|---|---|---|
+| Antwort | O-108 am Freitag um 14 Uhr ist frei | O-108 am Freitag um 9:45 Uhr ist frei |
+| Nachrichten gesamt | 5 | 9 |
+| Modellaufrufe gesamt | 2 | 4 |
+| Eingabe-Tokens gesamt | 1698 | 3632 |
+
+**Beobachtung:**
+
+Bei der zweiten Frage wurde nur „Und um 9:45?“ eingegeben. Trotzdem erkannte der Agent, dass weiterhin Raum O-108 am Freitag gemeint war.
+
+Der Checkpoint funktioniert also. Die bisherige Unterhaltung bleibt auch über mehrere Programmstarts hinweg erhalten.
+
+**Gespeicherten Verlauf überprüfen:**
+
+```bash
+docker compose run --rm app orchestrator.py --sitzung kim --verlauf
+```
+
+Die Ausgabe zeigt für beide Fragen dieselbe Reihenfolge:
+
+`user → assistant (Werkzeugaufruf) → tool (Ergebnis) → assistant (Antwort)`
+
+Zusätzlich wird eine Systemnachricht gespeichert, die bei der Verlaufsausgabe ausgeblendet wird.
+
+Die Werkzeugergebnisse werden über die `tool_call_id` dem jeweiligen Aufruf zugeordnet.
+
+**Unterschied zum bisherigen agent.py:**
+
+In `agent.py` existiert der Gesprächsverlauf nur während eines Programmaufrufs. In `orchestrator.py` wird der Zustand dagegen als Checkpoint gespeichert und beim nächsten Programmstart wieder geladen.
+
+**Kurzzeit-Fenster:**
+
+Die Funktion `kuerzen()` begrenzt, wie viele ältere Nachrichten das Modell erhält. Der vollständige Verlauf bleibt trotzdem im Checkpoint gespeichert. Bei einem kleinen Fenster kann der Agent ältere Informationen vergessen, obwohl diese noch in der JSON-Datei vorhanden sind.
+
+**Speicherzeitpunkt:**
+
+Der Checkpoint wird nach jedem Zustandsübergang geschrieben. Dadurch gehen bei einem Absturz möglichst wenige Fortschritte verloren. Ein Absturz zwischen einem Werkzeugaufruf und dem anschließenden Checkpoint kann allerdings dazu führen, dass dieser Aufruf beim Fortsetzen erneut ausgeführt wird.
+
+### 4.2 Unterbrechung und Fortsetzung (TODO 4b)
+
+In `orchestrator.py` wurde die Funktion `aufruf_bearbeiten()` erweitert. Wenn ein Werkzeug als schreibend gekennzeichnet ist, wird es nicht sofort ausgeführt.
+
+Stattdessen setzt der Orchestrator den Status auf `wartet_auf_bestaetigung` und speichert den geplanten Werkzeugaufruf in `offene_aktion`. Anschließend wird ein Checkpoint geschrieben und das Programm beendet.
+
+Die Unterhaltung kann später mit `--bestaetigen` oder `--ablehnen` fortgesetzt werden.
+
+**Test 1 – Buchung ablehnen:**
+
+```bash
+docker compose run --rm app orchestrator.py --sitzung test4b-nein "Buche O-108 am Freitag um 9:45 Uhr für Kim."
+docker compose run --rm app orchestrator.py --sitzung test4b-nein --ablehnen
+```
+
+Ergebnis: Der Agent wartete zunächst auf eine Bestätigung. Nach `--ablehnen` wurde der Werkzeugaufruf als `abgelehnt` markiert. Die Buchung wurde nicht ausgeführt und die Sitzung endete mit `fertig`.
+
+**Test 2 – Buchung bestätigen:**
+
+```bash
+docker compose run --rm app orchestrator.py --sitzung test4b-ja "Buche O-108 am Freitag um 11:30 Uhr für Kim."
+docker compose run --rm app orchestrator.py --sitzung test4b-ja --bestaetigen
+```
+
+Ergebnis:
+
+```text
+Buchung erfolgreich: O-108 am 2026-11-06 um 11:30 für Kim.
+Sitzung test4b-ja · fertig
+```
+
+Die Buchung wurde erst nach ausdrücklicher Bestätigung durchgeführt.
+
+**Beobachtung:**
+
+Bei beiden Tests konnte der Orchestrator die gespeicherte Sitzung nach einem Programmneustart fortsetzen. Das zeigt, dass die Unterbrechung über einen Checkpoint funktioniert und keine dauerhaft laufende Anwendung benötigt wird.
+
+Allerdings antwortete das Sprachmodell nach der Entscheidung mit „Dazu habe ich keine Information“, obwohl das Werkzeug ein eindeutiges Ergebnis geliefert hatte. Die Zustandsverwaltung funktioniert also korrekt, aber die Antwortgenerierung des Modells bleibt fehleranfällig.
+
+### 4.3 Langzeit-Memory (TODO 4c)
+
+In `memory.py` wurden die Funktionen `merken()` und `erinnerungen()` implementiert.
+
+`merken()` speichert einen Fakt mit Erstellungsdatum in `memory.json`. Dabei werden leere Einträge, zu lange Fakten, Duplikate und eine Überschreitung der maximalen Anzahl von 50 Fakten verhindert.
+
+`erinnerungen()` gibt alle gespeicherten Fakten als nummerierte Liste zurück.
+
+**Test 1 – Erinnerung speichern:**
+
+```bash
+docker compose run --rm --entrypoint python app -c "from memory import merken; print(merken('Die Lieblingsfarbe der Person ist Blau.'))"
+```
+
+Ergebnis:
+
+```text
+Gespeichert: Die Lieblingsfarbe der Person ist Blau.
+```
+
+**Test 2 – Erinnerung in einer neuen Sitzung verwenden:**
+
+```bash
+docker compose run --rm -e LLM_MODEL=qwen2.5:3b app orchestrator.py --sitzung memory-test2 "Was ist meine Lieblingsfarbe?"
+```
+
+Ergebnis:
+
+```text
+→ erinnerungen()
+← 1. Die Lieblingsfarbe der Person ist Blau. (seit 2026-11-03)
+
+Deine Lieblingsfarbe ist Blau.
+```
+
+Die neue Sitzung konnte auf eine Erinnerung zugreifen, die außerhalb ihres Gesprächsverlaufs gespeichert wurde. Das zeigt, dass das Langzeit-Memory sitzungsübergreifend funktioniert.
+
+**Test 3 – Duplikate verhindern:**
+
+Beim erneuten Speichern desselben Fakts in Kleinbuchstaben erschien:
+
+```text
+Schon gespeichert: Die Lieblingsfarbe der Person ist Blau.
+```
+
+Die Duplikaterkennung funktioniert also unabhängig von der Groß- und Kleinschreibung.
+
+**Beobachtung:**
+
+Beim ersten Versuch mit `llama3.2:3b` wurde kein echter Aufruf von `merken()` erzeugt. Stattdessen gab das Modell fehlerhaften JSON-ähnlichen Text aus. Die direkte Ausführung der Python-Funktion funktionierte dagegen problemlos.
+
+Damit zeigt sich, dass eine korrekt implementierte Memory-Funktion nicht automatisch bedeutet, dass jedes Sprachmodell sie zuverlässig verwendet.
+
+**Messung mit und ohne Memory**
+
+Nach der Implementierung habe ich das Messprogramm mit Sitzungsaufgaben ausgeführt:
+
+```bash id="c0r1u8"
+docker compose run --rm app messen.py --sitzungen
+```
+
+Getestet wurde `llama3.2:3b` mit einem Kurzzeit-Fenster von 20 Nachrichten.
+
+| Variante | Typ | Treffer | Werkzeugauswahl | Aufrufe Σ | Tokens Σ | Dauer Σ |
+|---|---|---|---|---|---|---|
+| Mit Memory | kurzzeit | 2/6 | 6/6 | 12 | 11056 | 94 s |
+| Mit Memory | langzeit | 1/3 | 4/6 | 10 | 9334 | 57 s |
+| Ohne Memory | kurzzeit | 2/6 | 6/6 | 12 | 8897 | 67 s |
+| Ohne Memory | langzeit | 0/3 | 3/6 | 12 | 7952 | 49 s |
+
+**Auswertung:**
+
+Bei den Kurzzeit-Aufgaben gab es keinen Unterschied in der Trefferquote. Beide Varianten erreichten 2 von 6 richtigen Antworten. Das liegt daran, dass der Gesprächsverlauf innerhalb einer Sitzung auch ohne Langzeit-Memory erhalten bleibt.
+
+Bei den Langzeit-Aufgaben erreichte die Variante mit Memory 1 von 3 richtigen Antworten, während ohne Memory keine Aufgabe korrekt gelöst wurde.
+
+Allerdings benötigte die Variante mit Memory insgesamt mehr Tokens und Zeit, da zusätzliche Informationen in den System-Prompt eingebunden werden.
+
+Beim Speichern dauerhafter Fakten hatte `llama3.2:3b` Schwierigkeiten mit Werkzeugaufrufen. Teilweise gab das Modell nur JSON-ähnlichen Text aus, anstatt `merken()` auszuführen.
+
+**Fazit:**
+
+Langzeit-Memory kann die Ergebnisse bei sitzungsübergreifenden Fragen verbessern. Der Nutzen hängt aber auch davon ab, ob das Modell Informationen korrekt speichert und anschließend berücksichtigt. Das Kurzzeit-Fenster allein ersetzt kein Langzeit-Memory.
+
+**Vergleich mit qwen2.5:3b**
+
+Zusätzlich wurde der Sitzungstest mit `qwen2.5:3b` durchgeführt.
+
+```bash id="t9xfaf"
+docker compose run --rm -e LLM_MODEL=qwen2.5:3b app messen.py --sitzungen
+```
+
+**Messergebnisse mit Qwen:**
+
+| Variante | Typ | Treffer | Werkzeugauswahl | Aufrufe Σ | Tokens Σ | Dauer Σ |
+|---|---|---|---|---|---|---|
+| Mit Memory | kurzzeit | 4/6 | 5/6 | 9 | 12549 | 46 s |
+| Mit Memory | langzeit | 1/3 | 6/6 | 11 | 14546 | 62 s |
+| Ohne Memory | kurzzeit | 4/6 | 5/6 | 9 | 10286 | 34 s |
+| Ohne Memory | langzeit | 0/3 | 3/6 | 8 | 8493 | 20 s |
+
+**Vergleich zwischen Llama und Qwen:**
+
+Qwen erreichte mit Memory insgesamt 5 von 9 richtigen Antworten, während Llama 3 von 9 Aufgaben korrekt löste.
+
+Bei den Kurzzeit-Aufgaben war Qwen mit 4/6 gegenüber Llama mit 2/6 deutlich erfolgreicher.
+
+Beim Langzeit-Memory erzielten beide Modelle nur 1/3 richtige Antworten. Ohne Memory erreichte keines der beiden Modelle eine richtige Antwort bei den Langzeit-Aufgaben.
+
+Das Langzeit-Memory verbesserte damit die Ergebnisse, erhöhte aber auch den Tokenverbrauch und die Laufzeit.
+
+**Beobachtete Fehlermodi:**
+
+Qwen verwendete teilweise falsche Datumsangaben aus dem Jahr 2023. Bei der Frage nach vegetarischen Gerichten wurden außerdem Gerichte mit Fleisch genannt.
+
+Bei der Frage nach dem Namen der Person gab das Modell sogar einen Teil der Prompt-Anweisungen aus, statt die Frage zu beantworten.
+
+**Fazit:**
+
+Qwen war bei den Kurzzeit-Aufgaben zuverlässiger als Llama. Beide Modelle konnten aber nur einen Teil der Langzeit-Aufgaben korrekt lösen. Besonders das sichere Speichern und Verwenden persönlicher Informationen bleibt eine Herausforderung.
+
+### 4.4 Supervisor und Spezialisten (TODO 4d)
+
+In `supervisor.py` wurde die Verteilung von Aufträgen an drei spezialisierte Agenten implementiert.
+
+Der Supervisor analysiert eine Anfrage und entscheidet, ob der Raum-Agent, Mensa-Agent oder Wissens-Agent zuständig ist.
+
+Jeder Spezialist erhält einen eigenen Prompt und nur die für ihn benötigten Werkzeuge. Bei mehreren Teilaufgaben werden die Antworten anschließend zusammengefasst.
+
+Die Werkzeugaufrufe, Modellaufrufe und Tokens aller Spezialisten werden im Gesamtergebnis mitgezählt.
+
+**Test 1 – Ein Spezialist:**
+
+```bash
+docker compose run --rm app supervisor.py "Was gibt es heute in der Mensa?"
+```
+
+Der Supervisor hat die Frage korrekt an `mensa_agent` weitergeleitet. Dieser verwendete `heute()` und `mensa_speiseplan()`.
+
+Ergebnis: 2 Werkzeugaufrufe, 3 Modellaufrufe, 997 Eingabe-Tokens und 12,6 Sekunden.
+
+**Test 2 – Zwei Spezialisten:**
+
+```bash
+docker compose run --rm app supervisor.py "Was gibt es heute in der Mensa, und ist F-012 heute um 14 Uhr frei?"
+```
+
+Der Supervisor teilte die Frage in zwei Aufträge auf. `mensa_agent` fragte den Speiseplan ab und `raum_agent` überprüfte die Raumverfügbarkeit.
+
+Beide Teilantworten wurden korrekt zusammengefasst.
+
+Ergebnis: 3 Werkzeugaufrufe, 6 Modellaufrufe, 2181 Eingabe-Tokens und 23,1 Sekunden.
+
+**Beobachtung:**
+
+Die Aufgabenteilung funktioniert auch bei Fragen, die mehrere Bereiche betreffen. Allerdings entstehen zusätzliche Modellaufrufe für die Planung und Zusammenfassung.
+
+Ob sich dieser zusätzliche Aufwand gegenüber einem einzelnen Agenten lohnt, muss die Vergleichsmessung zeigen.
+
+**Vergleichsmessung: Agent gegen Supervisor mit llama3.2:3b**
+
+```bash id="1tt0qr"
+docker compose run --rm app messen.py prompts/agent.v1.yaml supervisor
+```
+
+| Variante | Antwort | Werkz. | ungültig | Fehler | Abbruch | Aufrufe Ø | Modell Ø | Tokens Ø | Dauer Ø |
+|---|---|---|---|---|---|---|---|---|---|
+| agent.v1.yaml | 4/13 | 10/13 | 0 | 0 | 0 | 0,8 | 1,8 | 1293 | 10,5 s |
+| supervisor | 4/13 | 9/13 | 0 | 1 | 0 | 1,4 | 3,6 | 1469 | 14,6 s |
+
+**Richtige Antworten nach Aufgabentyp:**
+
+| Variante | datum | direkt | wissen | mehrschritt | schreibend | ohne | fehlt |
+|---|---|---|---|---|---|---|---|
+| agent.v1.yaml | 2/4 | 1/1 | 1/4 | 0/1 | 0/1 | 0/1 | 0/1 |
+| supervisor | 2/4 | 1/1 | 0/4 | 0/1 | 1/1 | 0/1 | 0/1 |
+
+**Auswertung:**
+
+Beide Varianten lösten 4 von 13 Aufgaben richtig. Der Supervisor verbesserte die Antwort auf die Frage nach veganen Gerichten am Freitag und löste die Buchungsaufgabe korrekt.
+
+Dagegen beantwortete der normale Agent die Frage nach Krankheit am Klausurtag richtig, während der Supervisor hier scheiterte.
+
+Der Supervisor benötigte im Durchschnitt 3,6 Modellaufrufe statt 1,8 beim normalen Agenten. Auch die Dauer war mit 14,6 Sekunden gegenüber 10,5 Sekunden höher.
+
+Der zusätzliche Aufwand führte in diesem Test also nicht zu einer höheren Gesamtzahl richtiger Antworten.
+
+**Fazit:**
+
+Der Supervisor kann komplexere Fragen auf spezialisierte Agenten verteilen. Bei den bisherigen Testaufgaben brachte diese Architektur jedoch keinen messbaren Vorteil bei der Gesamtgenauigkeit, verursachte aber zusätzliche Modellaufrufe und längere Laufzeiten.
+
+**Vergleichsmessung mit qwen2.5:3b**
+
+```bash
+docker compose run --rm -e LLM_MODEL=qwen2.5:3b app messen.py prompts/agent.v1.yaml supervisor
+```
+
+| Variante | Antwort | Werkz. | ungültig | Fehler | Abbruch | Aufrufe Ø | Modell Ø | Tokens Ø | Dauer Ø |
+|---|---|---|---|---|---|---|---|---|---|
+| agent.v1.yaml | 5/13 | 8/13 | 0 | 1 | 0 | 0,6 | 1,6 | 1741 | 8,0 s |
+| supervisor | 3/13 | 8/13 | 0 | 2 | 0 | 0,7 | 2,7 | 1350 | 10,0 s |
+
+**Richtige Antworten nach Aufgabentyp:**
+
+| Variante | datum | direkt | wissen | mehrschritt | schreibend | ohne | fehlt |
+|---|---|---|---|---|---|---|---|
+| agent.v1.yaml | 2/4 | 1/1 | 0/4 | 0/1 | 1/1 | 0/1 | 1/1 |
+| supervisor | 2/4 | 1/1 | 0/4 | 0/1 | 0/1 | 0/1 | 0/1 |
+
+**Auswertung:**
+
+Bei Qwen verschlechterte sich die Anzahl richtiger Antworten durch den Supervisor von 5/13 auf 3/13.
+
+Der Supervisor benötigte durchschnittlich 2,7 Modellaufrufe statt 1,6 beim Agenten. Die Dauer stieg von 8,0 auf 10,0 Sekunden. Gleichzeitig sank der durchschnittliche Eingabe-Tokenverbrauch von 1741 auf 1350.
+
+Die spezialisierten Prompts scheinen also weniger Eingabe-Tokens zu benötigen. Allerdings verursachen die zusätzliche Planung und mögliche Zusammenfassung weitere Modellaufrufe.
+
+**Gesamtvergleich beider Modelle:**
+
+| Modell | Agent v1 | Supervisor |
+|---|---|---|
+| llama3.2:3b | 4/13 | 4/13 |
+| qwen2.5:3b | 5/13 | 3/13 |
+
+**Beobachtete Fehlermodi:**
+
+Beim Qwen-Supervisor wurden teilweise falsche Daten aus dem Jahr 2023 verwendet.
+
+Bei einer Raumabfrage versuchte der Spezialist außerdem, `raum_buchen()` auszuführen, obwohl lediglich Informationen über einen Raum gesucht wurden.
+
+Bei einer Buchungsanfrage wurde der falsche Tag ausgewählt, sodass der eigentliche Auftrag nicht erfüllt wurde.
+
+**Fazit:**
+
+Die Supervisor-Architektur hat bei den 13 Testaufgaben keine bessere Gesamtgenauigkeit erzielt. Bei Llama blieben die Ergebnisse gleich, bei Qwen verschlechterten sie sich.
+
+Die Aufteilung in Spezialisten funktioniert technisch, wie unser erfolgreicher Test mit einer kombinierten Mensa- und Raumfrage zeigte. Sie lohnt sich daher vor allem bei Aufgaben, die tatsächlich mehrere Fachbereiche betreffen. Für einfache Fragen ist der zusätzliche Aufwand häufig nicht gerechtfertigt.

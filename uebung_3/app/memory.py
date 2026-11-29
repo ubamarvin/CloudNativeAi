@@ -45,27 +45,52 @@ def speichern(fakten: list[dict]) -> None:
 
 def merken(fakt: str) -> str:
     """Werkzeug: speichert einen Fakt über die Person dauerhaft."""
-    # TODO 4c: merken
-    #
-    # Hängt {"fakt": fakt, "erstellt": heute_iso()} an die Liste aus laden()
-    # an und speichert sie. Wie jedes Werkzeug wirft merken keine Exception,
-    # sondern gibt Text zurück:
-    #  - leerer Fakt oder mehr als MAX_LAENGE Zeichen: "Fehler: ..."
-    #  - gibt es den Fakt schon (Groß- und Kleinschreibung egal): nicht doppelt
-    #    speichern, sondern "Schon gespeichert: ..." zurückgeben
-    #  - schon MAX_FAKTEN Einträge: "Fehler: ..."
-    #  - sonst: "Gespeichert: <fakt>"
-    return "Fehler: merken ist noch nicht umgesetzt (TODO 4c)."
+    
+    fakt = fakt.strip()
+
+    if not fakt:
+        return "Fehler: Der Fakt darf nicht leer sein."
+
+    if len(fakt) > MAX_LAENGE:
+        return f"Fehler: Der Fakt darf höchstens {MAX_LAENGE} Zeichen haben."
+
+    fakten = laden()
+
+    for eintrag in fakten:
+        if eintrag["fakt"].casefold() == fakt.casefold():
+            return f"Schon gespeichert: {eintrag['fakt']}"
+
+    if len(fakten) >= MAX_FAKTEN:
+        return f"Fehler: Es dürfen höchstens {MAX_FAKTEN} Fakten gespeichert werden."
+
+    fakten.append({
+        "fakt": fakt,
+        "erstellt": heute_iso()
+    })
+
+    speichern(fakten)
+
+    return f"Gespeichert: {fakt}"
+
 
 
 def erinnerungen() -> str:
     """Werkzeug: gibt alle gespeicherten Fakten über die Person zurück."""
-    # TODO 4c: erinnerungen
-    #
-    # Eine nummerierte Liste aller Fakten, eine Zeile pro Fakt, etwa
-    # "1. Die Person isst vegetarisch. (seit 2026-11-03)". Ist das Memory
-    # leer, ein Satz, der das sagt.
-    return "Fehler: erinnerungen ist noch nicht umgesetzt (TODO 4c)."
+    
+    fakten = laden()
+
+    if not fakten:
+        return "Es sind noch keine Erinnerungen gespeichert."
+
+    zeilen = []
+
+    for nummer, eintrag in enumerate(fakten, start=1):
+        zeilen.append(
+            f"{nummer}. {eintrag['fakt']} (seit {eintrag['erstellt']})"
+        )
+
+    return "\n".join(zeilen)
+
 
 
 def memory_prompt() -> str:
