@@ -1265,3 +1265,72 @@ Statt alte Nachrichten einfach zu löschen, würde ich längere Unterhaltungen r
 ### 5.6 Checkpoints in Kubernetes
 
 Wenn der Zustand nur im Arbeitsspeicher eines Containers liegt, geht er bei einem Neustart oder Absturz verloren. Bei mehreren Kubernetes-Replikas könnte außerdem eine spätere Anfrage bei einem anderen Container landen, der den bisherigen Gesprächsverlauf nicht kennt. Deshalb würde ich die Checkpoints zentral in einer Datenbank wie PostgreSQL speichern, auf die alle Replikas zugreifen können.
+
+
+## Zusatz – ReAct ohne Function Calling
+
+### 1. Implementierung von react.py
+
+In `react.py` wurde eine eigene Agent-Schleife implementiert, die ohne natives Function Calling arbeitet.
+
+Die verfügbaren Werkzeuge werden dem Sprachmodell als Text im System-Prompt beschrieben. Das Modell soll entweder eine Aktion im Format `Thought: ... Action: werkzeug({"parameter": "wert"})` oder eine abschließende Antwort mit `Final Answer: ...` erzeugen.
+
+Mit einem regulären Ausdruck wird der Werkzeugaufruf aus der Modellantwort ausgelesen. Anschließend wird das Werkzeug über die bestehende Funktion `werkzeug_ausfuehren()` ausgeführt und das Ergebnis als `Observation:` an das Modell zurückgegeben.
+
+Die Schleife läuft, bis das Modell eine endgültige Antwort liefert oder das Limit von sechs Modellaufrufen erreicht ist.
+
+### 2. Vergleichsmessung mit agent.py
+
+Beide Varianten wurden mit denselben 13 Aufgaben aus `aufgaben.json` getestet. Für den Vergleich wurden `llama3.2:3b` und `qwen2.5:3b` verwendet.
+
+**Messbefehle:**
+
+```bash
+docker compose run --rm app messen.py prompts/agent.v1.yaml react
+```
+
+```bash
+docker compose run --rm -e LLM_MODEL=qwen2.5:3b app messen.py prompts/agent.v1.yaml react
+```
+
+**Messergebnisse:**
+
+| Modell | Variante | Antwort | Werkz. | Ungültig | Fehler | Abbruch | Aufrufe Ø | Modell Ø | Tokens Ø | Dauer Ø |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Llama | Agent v1 | 4/13 | 10/13 | 0 | 0 | 0 | 0,8 | 1,8 | 1293 | 9,8 s |
+| Llama | ReAct | 6/13 | 10/13 | 1 | 1 | 1 | 2,2 | 3,2 | 4805 | 9,0 s |
+| Qwen | Agent v1 | 5/13 | 8/13 | 0 | 1 | 0 | 0,6 | 1,6 | 1741 | 6,3 s |
+| Qwen | ReAct | 3/13 | 8/13 | 1 | 2 | 2 | 1,1 | 2,7 | 3930 | 7,2 s |
+
+### 3. Auswertung
+
+**Was ist robuster?**
+
+Bei Llama erreichte ReAct mit 6/13 richtigen Antworten eine höhere Trefferquote als der normale Agent mit 4/13. Allerdings hatte ReAct einen ungültigen Werkzeugaufruf, einen Werkzeugfehler und einen Abbruch, während beim normalen Agenten keine solchen Probleme auftraten.
+
+Bei Qwen war natives Function Calling erfolgreicher. Der normale Agent beantwortete 5/13 Aufgaben richtig, ReAct dagegen nur 3/13. Außerdem wurde ReAct zweimal wegen des Schrittlimits abgebrochen.
+
+Insgesamt war natives Function Calling bei der Werkzeugausführung stabiler, während ReAct bei Llama in diesem Messlauf mehr richtige Antworten lieferte.
+
+**Was ist billiger?**
+
+Der normale Agent benötigte bei Llama durchschnittlich 1293 Eingabe-Tokens und ReAct 4805. Bei Qwen waren es 1741 gegenüber 3930 Tokens.
+
+ReAct benötigte also deutlich mehr Eingabe-Tokens, weil die Werkzeugbeschreibungen im System-Prompt stehen und jede Observation den Gesprächsverlauf verlängert.
+
+Beim Tokenverbrauch ist natives Function Calling in beiden Modellen günstiger. Die gemessenen Antwortzeiten lagen dagegen relativ nah beieinander.
+
+**Zwei typische Fehler der Textvariante**
+
+1. Bei Qwen erzeugte ReAct den Werkzeugaufruf `mensa_speiseplan({datum: "2023-11-28"})`. Da der Parametername nicht in Anführungszeichen stand, war das JSON ungültig und konnte nicht verarbeitet werden.
+2. Wenn das Modell das vorgegebene Format `Action:` oder `Final Answer:` nicht einhält, kann unser regulärer Ausdruck den Aufruf nicht erkennen. Das Programm muss dann eine Korrektur anfordern, wodurch zusätzliche Modellaufrufe entstehen und möglicherweise das Schrittlimit erreicht wird.
+
+**Weitere Beobachtung**
+
+Bei Qwen-ReAct führte die Frage nach dem Seminarraum mit den meisten Plätzen zu zwei ungewollten Raumreservierungen. Da das Messprogramm schreibende Aktionen automatisch bestätigt, wurden beide Buchungen ausgeführt. Dieses Verhalten zeigt, dass die Werkzeugauswahl des Modells überprüft werden muss und eine automatische Bestätigung schreibender Aktionen außerhalb kontrollierter Tests gefährlich ist.
+
+**Fazit**
+
+ReAct kann auch ohne natives Function Calling funktionieren und erreichte bei Llama sogar mehr richtige Antworten. Allerdings ist die textbasierte Verarbeitung fehleranfälliger und benötigt deutlich mehr Eingabe-Tokens.
+
+Für unseren Campus-Assistenten würde ich deshalb natives Function Calling bevorzugen, besonders wenn schreibende Werkzeuge wie `raum_buchen` verwendet werden.
