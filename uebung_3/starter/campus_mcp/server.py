@@ -11,8 +11,9 @@ Buchungen landen nur im Arbeitsspeicher und sind nach einem Neustart weg.
 """
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
+import os
 
 from mcp.server.fastmcp import FastMCP
 from starlette.requests import Request
@@ -60,11 +61,17 @@ def raum_frei(raum: str, datum: str) -> str:
     """Zeigt, in welchen Zeitfenstern ein Seminarraum an einem Tag frei ist.
 
     raum: Raumnummer wie O-108 (Gebäude, Bindestrich, Nummer)
-    datum: Datum im Format JJJJ-MM-TT, zum Beispiel 2026-11-05
+    datum: JJJJ-MM-TT, heute, morgen oder Wochentag.
+           Angehängte Uhrzeiten werden ignoriert.
     """
     raum = raum.strip().upper()
     if raum not in BELEGUNG["raeume"]:
         return f"Fehler: Raum {raum} gibt es nicht oder er ist nicht buchbar. Nutze raeume_auflisten."
+    try:
+        datum = normalisiere_datum(datum);
+    except (ValueError, IndexError):
+        return "Fehler: Ungültige Datumseingabe."
+    
     try:
         tag = _wochentag(datum)
     except ValueError:
@@ -89,13 +96,23 @@ def raum_frei(raum: str, datum: str) -> str:
 # Der Docstring ist die Beschreibung, die das Modell sieht. Schreibt ihn sorgfältig.
 @mcp.tool()
 def raum_buchen(raum: str, datum: str, uhrzeit: str, name: str) -> str:
-    """Bucht einen freien Seminarraum für eine Person.raum: 
-    Raumnummer, z. B. O-108 datum: Datum im Format JJJJ-MM-TT uhrzeit: Erlaubter Zeitslot, z. B. 09:45
-    name: Name der buchenden Person """
+    """Bucht einen freien Seminarraum für eine Person.
+
+    raum: Raumnummer, z. B. O-108.
+    datum: JJJJ-MM-TT, heute, morgen oder Wochentag.
+           Angehängte Uhrzeiten werden ignoriert.
+    uhrzeit: Erlaubter Zeitslot, z. B. 09:45.
+    name: Name der buchenden Person.
+    """
 #  - Prüft wie raum_frei, ob Raum und Datum gültig sind.
     raum = raum.strip().upper()
     if raum not in BELEGUNG["raeume"]:
         return f"Fehler: Raum {raum} gibt es nicht oder er ist nicht buchbar. Nutze raeume_auflisten."
+    
+    try: 
+        datum = normalisiere_datum(datum);
+    except (ValueError, IndexError):
+            return "Fehler: Ungültige Datumseingabe."
     try:
         tag = _wochentag(datum)
     except ValueError:
@@ -121,8 +138,16 @@ def raum_buchen(raum: str, datum: str, uhrzeit: str, name: str) -> str:
 def mensa_speiseplan(datum: str) -> str:
     """Speiseplan der Mensa (Gebäude M) für einen Tag, mit Preisen für Studierende.
 
-    datum: Datum im Format JJJJ-MM-TT, zum Beispiel 2026-11-05
+  
+    datum: JJJJ-MM-TT, heute, morgen oder Wochentag.
+           Angehängte Uhrzeiten werden ignoriert.
     """
+
+    try:
+        datum = normalisiere_datum(datum)
+    except (ValueError, IndexError):
+        return "Fehler: Ungültige Datumsangabe."
+    
     try:
         tag = _wochentag(datum)
     except ValueError:
@@ -139,6 +164,36 @@ async def zuruecksetzen(request: Request) -> PlainTextResponse:
     damit jede Messung mit derselben Raumbelegung startet."""
     buchungen.clear()
     return PlainTextResponse("ok")
+
+#Hilfsfunktion
+def normalisiere_datum(datum: str) -> str:
+    heute = date.fromisoformat(
+        os.getenv("HEUTE") or date.today().isoformat()
+    )
+
+    datum = datum.strip().lower()
+
+    # Angehängte Uhrzeit entfernen
+    datum = datum.split("t")[0] if len(datum) > 10 and datum[10] == "t" else datum
+    datum = datum.split()[0]
+
+    if datum == "heute":
+        return heute.isoformat()
+
+    if datum == "morgen":
+        return (heute + timedelta(days=1)).isoformat()
+
+    wochentage = [
+        "montag", "dienstag", "mittwoch",
+        "donnerstag", "freitag", "samstag", "sonntag"
+    ]
+
+    if datum in wochentage:
+        ziel = wochentage.index(datum)
+        differenz = (ziel - heute.weekday()) % 7
+        return (heute + timedelta(days=differenz)).isoformat()
+
+    return date.fromisoformat(datum).isoformat()
 
 
 if __name__ == "__main__":
