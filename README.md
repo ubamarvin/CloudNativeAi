@@ -1,6 +1,163 @@
 # Übung 3 – Cloud Native AI
 ## Ein Agent mit Werkzeugen
 
+## Start und Konfiguration
+
+### Voraussetzungen
+
+Für die Ausführung werden Docker und Docker Compose benötigt. Die Anwendung besteht aus drei Hauptkomponenten:
+
+- **Ollama:** Stellt die lokalen Sprachmodelle `llama3.2:3b` und `qwen2.5:3b` bereit.
+- **Campus-MCP:** Stellt die Werkzeuge für Raumbelegung, Buchungen und Mensa bereit.
+- **App:** Enthält den Agenten, Workflow, Orchestrator, Supervisor und die Messprogramme.
+
+### 1. Umgebungsvariablen
+
+Die Datei `.env.example` wird nach `.env` kopiert. Für die lokale Ausführung mit Ollama werden folgende Einstellungen verwendet:
+
+```dotenv
+LLM_BASE_URL=http://ollama:11434/v1
+LLM_MODEL=llama3.2:3b
+LLM_API_KEY=nicht-noetig
+```
+
+Der MCP-Server ist innerhalb des Docker-Netzwerks unter `http://campus-mcp:8000/mcp` erreichbar. Falls benötigt, kann diese Adresse über `MCP_URL` festgelegt werden.
+
+Für reproduzierbare Datumsberechnungen kann zusätzlich `HEUTE=2026-11-03` gesetzt werden. Ohne diese Einstellung wird das tatsächliche Datum verwendet, sofern der Anwendungscode keinen anderen Standardwert vorgibt.
+
+Für den Vergleich mit Qwen kann das Modell über `LLM_MODEL=qwen2.5:3b` gewechselt werden.
+
+### 2. Docker starten
+
+Alle Befehle werden im Ordner `uebung_3` ausgeführt.
+
+Zuerst wird das externe Docker-Volume für die Ollama-Modelle angelegt, falls es noch nicht existiert:
+
+```bash
+docker volume create cnai-ollama-modelle
+```
+
+Anschließend werden die Container gebaut und die benötigten Dienste gestartet:
+
+```bash
+docker compose up -d --build
+```
+
+Der Dienst `modell-laden` lädt automatisch die beiden Sprachmodelle `llama3.2:3b` und `qwen2.5:3b`, falls sie noch nicht im Volume vorhanden sind.
+
+### 3. Agent und Werkzeuge testen
+
+Den Agenten mit einer einfachen Frage starten:
+
+```bash
+docker compose run --rm app agent.py "Was gibt es heute in der Mensa?"
+```
+
+Die verfügbaren MCP-Werkzeuge anzeigen:
+
+```bash
+docker compose run --rm app mcp_werkzeuge.py
+```
+
+### 4. Messungen aus Teil 1 bis 3 reproduzieren
+
+**Erste Messung des ursprünglichen Agenten:**
+
+```bash
+docker compose run --rm app messen.py
+```
+
+**Vergleich zwischen den beiden Agent-Prompts:**
+
+```bash
+docker compose run --rm app messen.py prompts/agent.v1.yaml prompts/agent.v2.yaml
+```
+
+**Vergleich zwischen Agent und Workflow mit Llama:**
+
+```bash
+docker compose run --rm app messen.py prompts/agent.v1.yaml prompts/agent.v2.yaml workflow
+```
+
+**Vergleich mit Qwen:**
+
+```bash
+docker compose run --rm -e LLM_MODEL=qwen2.5:3b app messen.py prompts/agent.v1.yaml prompts/agent.v2.yaml workflow
+```
+
+Die Messungen vor und nach der Poka-Yoke-Verbesserung wurden mit unterschiedlichen Implementierungsständen der MCP-Werkzeuge durchgeführt. Um diese Ergebnisse exakt nachzustellen, müssten auch die jeweiligen früheren Codeversionen verwendet werden.
+
+### 5. Messungen aus Teil 4 reproduzieren
+
+**Orchestrator mit Checkpoints und Gesprächsverlauf:**
+
+```bash
+docker compose run --rm app orchestrator.py --sitzung kim "Ist O-108 am Freitag um 14 Uhr frei?"
+docker compose run --rm app orchestrator.py --sitzung kim "Und um 9:45?"
+docker compose run --rm app orchestrator.py --sitzung kim --verlauf
+```
+
+Für einen neuen Test sollte eine neue Sitzungs-ID verwendet werden, damit bereits gespeicherte Checkpoints das Ergebnis nicht beeinflussen.
+
+**Messungen mit und ohne Langzeit-Memory:**
+
+```bash
+docker compose run --rm app messen.py --sitzungen
+```
+
+```bash
+docker compose run --rm -e LLM_MODEL=qwen2.5:3b app messen.py --sitzungen
+```
+
+**Supervisor mit einem Spezialisten:**
+
+```bash
+docker compose run --rm app supervisor.py "Was gibt es heute in der Mensa?"
+```
+
+**Supervisor mit mehreren Spezialisten:**
+
+```bash
+docker compose run --rm app supervisor.py "Was gibt es heute in der Mensa, und ist F-012 heute um 14 Uhr frei?"
+```
+
+**Vergleich Agent gegen Supervisor mit Llama:**
+
+```bash
+docker compose run --rm app messen.py prompts/agent.v1.yaml supervisor
+```
+
+**Vergleich Agent gegen Supervisor mit Qwen:**
+
+```bash
+docker compose run --rm -e LLM_MODEL=qwen2.5:3b app messen.py prompts/agent.v1.yaml supervisor
+```
+
+**Verbesserter Supervisor v2 mit Llama:**
+
+```bash
+docker compose run --rm -e SUPERVISOR_PROMPT=prompts/supervisor.v2.yaml app messen.py supervisor
+```
+
+**Verbesserter Supervisor v2 mit Qwen:**
+
+```bash
+docker compose run --rm -e LLM_MODEL=qwen2.5:3b -e SUPERVISOR_PROMPT=prompts/supervisor.v2.yaml app messen.py supervisor
+```
+
+### 6. Hinweise zur Reproduzierbarkeit
+
+Alle Messungen wurden mit lokalen Sprachmodellen durchgeführt. Die Messergebnisse können bei erneuter Ausführung abweichen, da Sprachmodelle nicht immer identische Antworten und Werkzeugaufrufe erzeugen.
+
+Für vergleichbare Ergebnisse sollten dieselben Modelle, Prompts, Werkzeugimplementierungen und Datumswerte verwendet werden.
+
+Die Testdaten des MCP-Servers und bereits gespeicherte Sitzungen oder Erinnerungen können spätere Tests beeinflussen. Deshalb sollten Messungen möglichst mit einem definierten Ausgangszustand durchgeführt werden.
+
+Die `.env` wird nicht ins Git-Repository übernommen, da sie bei Verwendung der Academic Cloud einen persönlichen API-Key enthalten kann.
+
+
+
+
 ### Teil 1 – Die Agent-Schleife
 
 #### 1.1 Implementierung
@@ -1082,3 +1239,29 @@ Der ursprüngliche Supervisor v1 brachte gegenüber dem einzelnen Agenten keine 
 Durch die verbesserten Regeln und Beispiele in `supervisor.v2.yaml` stieg die Trefferquote jedoch auf 7/13 bei Llama und 6/13 bei Qwen. Damit schnitt Supervisor v2 in diesen Messläufen auch besser ab als der ursprüngliche einzelne Agent.
 
 Die Ergebnisse zeigen, dass die Qualität der Prompts einen großen Einfluss auf das Multi-Agent-System haben kann. Da der einzelne Agent nicht mit denselben verbesserten Regeln getestet wurde, lässt sich daraus aber noch kein eindeutiger Vorteil der Supervisor-Architektur selbst ableiten.
+
+## Teil 5 – Reflexion
+
+### 5.1 LangGraph und Frameworks
+
+Ein Framework wie LangGraph hätte uns die Verwaltung der Agentenzustände, Checkpoints, Unterbrechungen und die Weiterleitung zwischen Agenten erleichtert. Dafür hätten wir zusätzliche Abhängigkeiten, eine komplexere Architektur und Einarbeitungszeit in das Framework in Kauf nehmen müssen. Für unseren kleinen Campus-Assistenten würde ich eher bei der eigenen Implementierung bleiben, weil sie überschaubar ist und wir dadurch besser verstehen, wie die einzelnen Komponenten funktionieren.
+
+### 5.2 Memory Poisoning
+
+Ein bösartiger Fakt könnte beispielsweise über manipulierte Dokumente oder Werkzeugergebnisse in das Langzeit-Memory gelangen, wenn der Agent diese Informationen ungeprüft speichert. Memory Poisoning ist besonders gefährlich, weil die manipulierten Informationen über mehrere Sitzungen hinweg erhalten bleiben und zukünftige Antworten beeinflussen können. Als Gegenmaßnahmen würde ich gespeicherte Inhalte vor dem Speichern überprüfen und Erinnerungen klar als Daten statt als Anweisungen kennzeichnen.
+
+### 5.3 Supervisor oder einzelner Agent?
+
+Ein Supervisor lohnt sich besonders bei komplexen Aufgaben, die mehrere Spezialisten benötigen, beispielsweise wenn gleichzeitig Informationen zur Mensa und zu Räumen abgefragt werden. In unseren ersten Messungen erreichten der normale Agent und Supervisor v1 mit Llama jeweils 4/13 richtige Antworten, wobei der Supervisor mehr Modellaufrufe und Zeit benötigte. Nach der Prompt-Verbesserung erreichte Supervisor v2 allerdings 7/13 bei Llama und 6/13 bei Qwen. Für einfache Aufgaben würde ich deshalb einen einzelnen Agenten bevorzugen, während sich ein Supervisor bei komplexeren Aufgaben lohnen kann.
+
+### 5.4 Bestätigung bei schreibenden Werkzeugen
+
+Ich würde eine Bestätigung verlangen, wenn ein Werkzeug eine Aktion mit Auswirkungen außerhalb des Assistenten ausführt, beispielsweise eine Raumreservierung oder das Löschen wichtiger Daten. `merken()` verändert zwar ebenfalls Daten, speichert aber zunächst nur eine persönliche Information, weshalb dafür nicht jedes Mal eine Bestätigung nötig ist. Bei sensiblen Erinnerungen oder größeren Änderungen am Memory wäre eine zusätzliche Bestätigung trotzdem sinnvoll.
+
+### 5.5 Alternative zum Kurzzeit-Fenster
+
+Statt alte Nachrichten einfach zu löschen, würde ich längere Unterhaltungen regelmäßig zusammenfassen und diese Zusammenfassung im Kontext behalten. Dadurch könnten wichtige Informationen aus früheren Nachrichten erhalten bleiben, ohne dass der gesamte Verlauf an das Modell geschickt werden muss. Die Zusammenfassung benötigt allerdings zusätzliche Modellaufrufe und Tokens, außerdem könnten dabei wichtige Details verloren gehen.
+
+### 5.6 Checkpoints in Kubernetes
+
+Wenn der Zustand nur im Arbeitsspeicher eines Containers liegt, geht er bei einem Neustart oder Absturz verloren. Bei mehreren Kubernetes-Replikas könnte außerdem eine spätere Anfrage bei einem anderen Container landen, der den bisherigen Gesprächsverlauf nicht kennt. Deshalb würde ich die Checkpoints zentral in einer Datenbank wie PostgreSQL speichern, auf die alle Replikas zugreifen können.

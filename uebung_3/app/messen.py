@@ -54,14 +54,58 @@ def pruefen(antwort: str, erwartet: list[str]) -> bool:
     return any(e.lower() in antwort.lower() for e in erwartet)
 
 
+
+
 def ausfuehren(variante: str, aufgabe: str, werkzeuge) -> Ergebnis:
     if variante == "workflow":
         from workflow import workflow
         return workflow(aufgabe, werkzeuge)
+
     if variante == "supervisor":
         from supervisor import supervisor
         return supervisor(aufgabe, werkzeuge, bestaetigen=lambda *_: True)
-    return agent(aufgabe, werkzeuge, lade(variante), bestaetigen=lambda *_: True)
+
+    if variante == "react":
+        from react import react
+        return react(
+            aufgabe,
+            werkzeuge,
+            lade("prompts/agent.v1.yaml"),
+            bestaetigen=lambda *_: True,
+        )
+
+    return agent(
+        aufgabe,
+        werkzeuge,
+        lade(variante),
+        bestaetigen=lambda *_: True,
+    )
+
+def ausfuehren(variante: str, aufgabe: str, werkzeuge) -> Ergebnis:
+    if variante == "workflow":
+        from workflow import workflow
+        return workflow(aufgabe, werkzeuge)
+
+    if variante == "supervisor":
+        from supervisor import supervisor
+        return supervisor(aufgabe, werkzeuge, bestaetigen=lambda *_: True)
+
+    if variante == "react":
+        from react import react
+        return react(
+            aufgabe,
+            werkzeuge,
+            lade("prompts/agent.v1.yaml"),
+            bestaetigen=lambda *_: True,
+        )
+
+    return agent(
+        aufgabe,
+        werkzeuge,
+        lade(variante),
+        bestaetigen=lambda *_: True,
+    )
+
 
 
 def buchungen_zuruecksetzen() -> None:
