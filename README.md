@@ -25,8 +25,8 @@
 - [x] Campus-Assistent vollständig testen
 - [x] Docker Compose und Kubernetes gegenüberstellen
 - [x] KV-Cache berechnen
-- [x] Requests und Limits anhand des Speicherverbrauchs begründen
-- [ ] Reflexionsfrage zur Readiness-Probe beantworten
+- [ ] Requests und Limits anhand des Speicherverbrauchs begründen
+- [x] Reflexionsfrage zur Readiness-Probe beantworten
 
 ### Teil 2 – Zustand für mehrere Replikas
 
