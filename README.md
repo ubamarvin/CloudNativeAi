@@ -20,12 +20,12 @@
 - [x] Model Server starten
 - [x] Health-Check und API-Key testen
 - [X] TODO 1d: ConfigMap konfigurieren
-- [ ] TODO 1b: MCP-Server bereitstellen
-- [ ] TODO 1c: Orchestrator als Web-Service bereitstellen
-- [ ] Campus-Assistent vollständig testen
-- [ ] Docker Compose und Kubernetes gegenüberstellen
-- [ ] KV-Cache berechnen
-- [ ] Requests und Limits anhand des Speicherverbrauchs begründen
+- [x] TODO 1b: MCP-Server bereitstellen
+- [x] TODO 1c: Orchestrator als Web-Service bereitstellen
+- [x] Campus-Assistent vollständig testen
+- [x] Docker Compose und Kubernetes gegenüberstellen
+- [x] KV-Cache berechnen
+- [x] Requests und Limits anhand des Speicherverbrauchs begründen
 - [ ] Reflexionsfrage zur Readiness-Probe beantworten
 
 ### Teil 2 – Zustand für mehrere Replikas
@@ -149,3 +149,158 @@ Der API-Key wird separat als Kubernetes-Secret verwaltet.
 
 Die ConfigMap wurde mit kubectl describe configmap
 campus-config erfolgreich überprüft.
+
+#### TODO 1b – MCP-Server
+
+Der MCP-Server aus Übung 3 wurde als Docker-Image
+cnai-campus-mcp:4.0 gebaut und in den kind-Cluster geladen.
+
+Die Konfiguration wird über envFrom aus der ConfigMap
+campus-config übernommen.
+
+Readiness- und Liveness-Probes überprüfen über TCP,
+ob der Server auf Port 8000 erreichbar ist.
+
+| Ressource | Request | Limit |
+|---|---|---|
+| CPU | 100m | 500m |
+| RAM | 128Mi | 512Mi |
+
+Das Deployment wurde erfolgreich gestartet.
+Der MCP-Server-Pod hat den Status Running (1/1 Ready).
+
+
+### 1.3 Orchestrator als Web-Service (TODO 1c)
+
+Der Orchestrator wurde als Web-Service über app/api.py
+im Kubernetes-Cluster bereitgestellt.
+
+Das Docker-Image cnai-app:4.0 wurde gebaut und in den
+kind-Cluster geladen. Die API läuft auf Port 8001.
+
+Die Konfiguration wird aus der ConfigMap übernommen.
+Der API-Key wird separat aus dem Secret geladen.
+
+Für Rolling Updates wurden folgende Werte gesetzt:
+
+- maxSurge: 1
+- maxUnavailable: 0
+- terminationGracePeriodSeconds: 180
+
+Die Readiness-Probe verwendet /bereit und die
+Liveness-Probe verwendet /health.
+
+#### Funktionstests
+
+| Test | Ergebnis |
+|---|---|
+| API-Deployment | 1/1 Ready |
+| Raumabfrage O-108 | Erfolgreich (37,64 s) |
+| Buchungsanfrage | Erfolgreich (5,58 s) |
+| Warten auf Bestätigung | Erfolgreich |
+| Buchung bestätigen | Erfolgreich |
+| Sitzungsverlauf abrufen | Erfolgreich |
+
+Der Orchestrator hat vor der Raumbuchung angehalten
+und erst nach der Bestätigung das Werkzeug raum_buchen
+ausgeführt.
+
+Das Modell verwendete fälschlicherweise das Datum
+19.05.2023. Der Bestätigungsmechanismus und die
+Kommunikation zwischen den Komponenten funktionierten
+trotz dieses bekannten Modellfehlers korrekt.
+
+
+### Aufgaben zu Teil 1
+
+#### 1. Gegenüberstellung von Docker Compose und Kubernetes
+
+| Docker Compose (Übung 3) | Kubernetes (Übung 4) |
+|---|---|
+| ollama | Deployment und Service `modell` mit llama-server |
+| modell-laden | Job `modell-download` |
+| campus-mcp | Deployment und Service `campus-mcp` |
+| app (einzelner Prozess pro Aufruf) | Deployment und Service `campus-api` als dauerhafter Web-Service |
+| Docker-Volume ollama-modelle | PersistentVolumeClaim `modelle` |
+| .env und environment | ConfigMap `campus-config` |
+| LLM_API_KEY aus .env | Secret `llm-key` |
+| depends_on | Keine direkte Entsprechung; Probes und Fehlerbehandlung |
+| Bind Mounts für den Quellcode | Fest versionierte Docker-Images |
+| Port-Mapping | Kubernetes-Service und bei lokalem Zugriff port-forward |
+
+Ollama ist vollständig weggefallen und wurde durch
+llama-server ersetzt. Das Modell llama3.2:3b wird nicht
+mehr heruntergeladen.
+
+Der Orchestrator wird nicht mehr für jede Anfrage als
+neuer Prozess gestartet, sondern läuft dauerhaft als
+Web-Service.
+
+Quellcodeänderungen erfordern nun den Bau eines neuen
+Docker-Images und einen Rollout.
+
+
+#### 2. Speicherbedarf und KV-Cache
+
+Das Modell Qwen2.5-3B-Instruct in Q4_K_M besitzt
+eine Dateigröße von 2.098.976.768 Byte (ca. 1,95 GiB).
+
+Modellarchitektur:
+
+- Schichten: 36
+- Attention Heads: 16
+- KV-Heads: 2
+- Kopfdimension: 2048 / 16 = 128
+- Gesamt-Kontext: 16384 Token
+- FP16: 2 Byte pro Wert
+
+Berechnung des KV-Caches:
+
+2 * 36 * 2 * 128 * 16384 * 2
+= 603.979.776 Byte
+= 576 MiB
+
+Pro Slot werden 144 MiB benötigt.
+
+Quelle der Modellarchitektur:
+https://huggingface.co/Qwen/Qwen2.5-3B-Instruct/blob/main/config.json
+
+Gemessener Speicherverbrauch nach den ersten Funktionstests:
+
+| Speicherart | Bytes | GiB |
+|---|---:|---:|
+| anon | 2106048512 | 1,96 |
+| file | 1955495936 | 1,82 |
+| Summe | 4061544448 | 3,78 |
+
+Zusätzlich zu den Modellgewichten und dem KV-Cache
+benötigt der Server Speicher für Berechnungspuffer,
+Prompt-Cache und die Laufzeitumgebung.
+
+Der konfigurierte Request beträgt 3 GiB und das Limit
+4 GiB. Der aktuell gemessene Verbrauch liegt oberhalb
+des Requests und nahe am Limit.
+
+Die endgültige Begründung der Ressourcenwerte erfolgt
+nach weiteren Messungen nach dem Start und unter Last
+in Teil 3 und Teil 4.
+
+
+#### 3. Readiness-Probe der API
+
+Würde die Readiness-Probe zusätzlich den Model Server
+prüfen, könnten bei dessen Neustart sämtliche API-Pods
+gleichzeitig den Status Not Ready erhalten.
+
+Kubernetes würde diese Pods nicht mehr für reguläre
+Anfragen über den Service verwenden. Dadurch wäre auch
+der Zugriff auf Funktionen nicht mehr möglich, die
+das Modell gar nicht benötigen, beispielsweise das
+Abrufen eines Sitzungsverlaufs.
+
+Durch die getrennte Prüfung bleibt die API erreichbar
+und kann bei modellabhängigen Anfragen eine kontrollierte
+Fehlermeldung zurückgeben.
+
+Valkey wird dagegen ab Teil 2 geprüft, da der gemeinsame
+Zustand für die Sitzungsverwaltung erforderlich ist.
