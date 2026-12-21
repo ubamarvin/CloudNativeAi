@@ -1,0 +1,105 @@
+
+# Übung 4, Teil 1 und 2: der Orchestrator als Web-Service.
+#
+# Image bauen und laden (im Ordner uebung_4):
+#   docker build -t cnai-app:4.0 app
+#   kind load docker-image cnai-app:4.0 --name cnai
+#
+# Anwenden: kubectl apply -f k8s/60-campus-api.yaml
+# Testen:   kubectl port-forward service/campus-api 8001:8001
+#           python app/frag.py --health
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: campus-api
+  namespace: campus
+  labels:
+    app: campus-api
+spec:
+  replicas: 1      # Teil 2: auf 2 erhöhen
+
+  # TODO 1c: Rolling Update ohne geplanten Ausfall.
+  # Ein zusätzlicher Pod darf gestartet werden.
+  # Die gewünschte Anzahl verfügbarer Pods bleibt erhalten.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+
+  selector:
+    matchLabels:
+      app: campus-api
+  template:
+    metadata:
+      labels:
+        app: campus-api
+    spec:
+
+      # TODO 1c: Dem Pod beim Beenden bis zu 180 Sekunden
+      # Zeit geben, um laufende Anfragen abzuschließen.
+      terminationGracePeriodSeconds: 180
+
+      containers:
+        - name: api
+          image: cnai-app:4.0
+          imagePullPolicy: IfNotPresent
+          args: ["api.py"]
+
+          # TODO 1c: Konfiguration aus der ConfigMap übernehmen.
+          envFrom:
+            - configMapRef:
+                name: campus-config
+
+          # TODO 1c: API-Key sicher aus dem Secret laden.
+          # Log-Ausgaben ohne Pufferung ermöglichen.
+          env:
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llm-key
+                  key: LLM_API_KEY
+            - name: PYTHONUNBUFFERED
+              value: "1"
+
+          ports:
+            - containerPort: 8001
+              name: http
+
+          # TODO 1c: Bereitschaft und Zustandsspeicher prüfen.
+          readinessProbe:
+            httpGet:
+              path: /bereit
+              port: 8001
+            periodSeconds: 5
+
+          # TODO 1c: Prüfen, ob die API noch funktioniert.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            periodSeconds: 10
+
+          # TODO 1c: Ressourcenbedarf und Grenzen festlegen.
+          resources:
+            requests:
+              cpu: "100m"
+              memory: 128Mi
+            limits:
+              cpu: "1000m"
+              memory: 512Mi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: campus-api
+  namespace: campus
+spec:
+  selector:
+    app: campus-api
+  ports:
+    - name: http
+      port: 8001
+      targetPort: http
