@@ -807,39 +807,142 @@ Abfragen: {'ok': 353, 'Fehler': 1} · Pods gesehen: 3
 
 Der Client verlor seine laufende Anfrage; der Beobachter sah einen kurzen Verbindungsfehler. Für diese neue Sitzung war zum Löschzeitpunkt offenbar noch kein Checkpoint gespeichert, weshalb kein Verlauf gefunden wurde. Die Sperre blieb nach dem harten Abbruch bis zum Ablauf bestehen und verhinderte zunächst einen weiteren Zugriff. Danach war sie verschwunden (`TTL -2`); da kein fortsetzbarer Checkpoint existierte, meldete `--fortsetzen` Status 409. Dieses Ergebnis gilt für den beobachteten Abbruchzeitpunkt.
 
-#### **3.2**
+
+
+#### **3.2 – OOMKilled**
 
 **1. Speicherlimit 1 GiB**
 
-Beim Rolling Update blieb der neue Pod zunächst `Pending`: `FailedScheduling: 0/1 nodes are available: 1 Insufficient cpu`. Der alte Pod lief weiter. Nach kurzzeitigem Herunterskalieren und erneutem Start wurde der neue Pod wegen Speichermangels beendet:
+Beim Rolling Update blieb der neue Pod zunächst `Pending`:
+`FailedScheduling: 0/1 nodes are available: 1 Insufficient cpu`.
+Der alte Pod lief weiter. Nach kurzzeitigem Herunterskalieren
+und erneutem Start wurde der neue Pod wegen Speichermangels
+beendet:
 
 ```text
-modell-f8d56d595-srqmm    0/1     Running            0
-modell-f8d56d595-srqmm    0/1     OOMKilled          0
-modell-f8d56d595-srqmm    0/1     Running            1
-modell-f8d56d595-srqmm    0/1     OOMKilled          1
-modell-f8d56d595-srqmm    0/1     CrashLoopBackOff   1
+modell-f8d56d595-srqmm    0/1    Running            0
+modell-f8d56d595-srqmm    0/1    OOMKilled          0
+modell-f8d56d595-srqmm    0/1    Running            1
+modell-f8d56d595-srqmm    0/1    OOMKilled          1
+modell-f8d56d595-srqmm    0/1    CrashLoopBackOff   1
 ```
 
 **2. Speicherlimit 2304 MiB**
 
-Mit Request und Limit `2304Mi` startete der Server:
+Auf dem ersten Rechner (ThinkPad T570, Intel i5-7300U,
+7,6 GiB RAM mit Swap) dauerte der erste Warmlauf bereits
+178,25 Sekunden. Der Warmlauf des zweiten Lasttests war
+auch nach 180 Sekunden nicht abgeschlossen. Deshalb
+wurden die Lasttests auf einem zweiten Rechner fortgesetzt.
 
-| Zeitpunkt | `anon` (Byte) | `file` (Byte) |
+Mit Request und Limit `2304Mi` konnte der Model Server
+erfolgreich gestartet werden. Da die Lasttests auf dem
+ersten Rechner wegen langer Laufzeiten abgebrochen werden
+mussten, wurden sie auf dem zweiten Rechner durchgeführt.
+
+| Zeitpunkt | anon (Byte) | file (Byte) |
 |---|---:|---:|
-| Nach Start | 1.989.758.976 | 411.586.560 |
-| Während Last | 2.106.687.488 | 295.780.352 |
+| Vor dem Lasttest | 1990307840 | 409165824 |
+| Während des Lasttests | 2296348672 | 106745856 |
 
-Der Lastlauf mit echter Anfrage (`-n 4 --ohne-cache -r 2`) lieferte im Warmlauf eine TTFT von 129,546 s und 33 Token in 178,25 s. Der weitere Lauf wurde wegen der langen Laufzeit abgebrochen. Beim anschließenden Lauf mit `-n 8 -r 1 --max-tokens 256` war auch nach 180 Sekunden der Warmlauf nicht abgeschlossen; die Zeitgrenze beendete ihn, bevor die acht parallelen Anfragen nachweislich ausgeführt wurden. Während der beobachteten Messungen blieb der Pod `1/1 Running` ohne Neustarts; ein OOM unter Last wurde nicht beobachtet. Die unvollständigen Lastläufe belegen nicht, dass 2304 MiB dauerhaft ausreichen. Die verfügbare Hardware (ThinkPad T570, i5-7300U, 7,6 GiB RAM mit Swap) bewältigte die vorgesehenen Lastläufe in der verfügbaren Messzeit nicht: Der erste Warmlauf dauerte bereits 178 Sekunden und der zweite war nach 180 Sekunden noch nicht beendet. Das zeigt eine praktische Ressourcen- und Zeitgrenze bei diesem Versuch, beweist aber nicht, dass der Test auf dem Rechner grundsätzlich unmöglich ist.
+Der anonyme Speicher stieg um rund 292 MiB, während
+dateibasierter Cache freigegeben wurde.
+
+Der erste Lasttest wurde mit folgenden Parametern durchgeführt:
+
+```text
+--anfrage anfrage.json -n 4 --ohne-cache -r 2
+```
+
+Der Warmlauf wurde nach 55,85 Sekunden abgeschlossen.
+Die TTFT betrug 39,413 Sekunden.
+
+Ergebnisse der vollständigen Messung:
+
+| Kennzahl | p50 | p90 |
+|---|---:|---:|
+| TTFT [s] | 125,965 | 134,640 |
+| TPOT [ms/Token] | 636,8 | 668,1 |
+| Gesamtzeit [s] | 148,45 | 158,30 |
+
+- Erfolgreiche Anfragen: 8
+- Generierte Token: 264
+- Messzeit: 300,24 s
+- Gesamtdurchsatz: 0,9 Token/s
+- Prompt-Token pro Anfrage: 1591
+- Token aus dem Prompt-Cache: 0
+
+Beim anschließenden Lasttest mit
+
+```text
+-n 8 -r 1 --max-tokens 256
+```
+
+wurde der Model Server bereits während des Warmlaufs
+wegen Speichermangels beendet.
+
+Ausgabe des Clients:
+
+```text
+http.client.RemoteDisconnected:
+Remote end closed connection without response
+```
+
+Beobachtung des Pods:
+
+```text
+modell-cf4fdbc7c-fgjvh    0/1    OOMKilled    0
+modell-cf4fdbc7c-fgjvh    0/1    Running      1
+modell-cf4fdbc7c-fgjvh    1/1    Running      1
+```
+
+Ausgabe von `kubectl describe pod`:
+
+```text
+Last State:     Terminated
+Reason:         OOMKilled
+Exit Code:      137
+Restart Count:  1
+Limits:
+  memory: 2304Mi
+Requests:
+  memory: 2304Mi
+```
+
+Der Container lief vor dem OOMKilled 13 Minuten und
+48 Sekunden. Kubernetes startete den Container anschließend
+automatisch neu, sodass dieser wieder verfügbar war.
+
+Die acht parallelen Anfragen des zweiten Lasttests wurden
+nicht mehr erreicht, da bereits der Warmlauf scheiterte.
 
 **3. Erklärung und Wiederherstellung**
 
-Auch bei `mmap` belegen tatsächlich genutzte Dateiseiten Speicher und werden der Container-Speichergruppe zugerechnet. Dazu kommen KV-Cache, Laufzeit und Berechnungspuffer. Deshalb kann der Start mit 1 GiB scheitern. Bei 2304 MiB können unter Last zusätzliche Puffer und Cache den Verbrauch später erhöhen; in diesem Versuch trat kein OOM unter Last auf. Während des manuellen Neustarts war der Model Server vorübergehend nicht verfügbar; unter Last zeigte sich eine sehr hohe Latenz. Eine Client-Ausgabe während des OOM wurde nicht gesondert aufgezeichnet.
+Auch bei mmap werden tatsächlich genutzte Dateiseiten
+dem Speicherverbrauch des Containers zugerechnet.
+Zusätzlich benötigt der Model Server Speicher für den
+KV-Cache, Berechnungspuffer und die Laufzeitumgebung.
 
-Die ursprünglichen Werte (`requests: 3Gi`, `limits: 4Gi`) wurden wiederhergestellt. Das Deployment rollte erfolgreich aus und der Pod war wieder `1/1 Running`.
+Deshalb scheitert der Start mit 1 GiB.
 
+Bei 2304 MiB war der Start möglich. Unter Last stieg
+jedoch der anonyme Speicherverbrauch an. Zunächst konnte
+dateibasierter Cache freigegeben werden. Beim weiteren
+Lastversuch reichte der verfügbare Speicher schließlich
+nicht mehr aus und der Container wurde mit OOMKilled beendet.
 
+Während des Ausfalls erhielt der Messclient keine Antwort,
+sondern einen Verbindungsabbruch. Kubernetes stellte
+den Model Server durch einen automatischen Neustart wieder her.
 
+Der API-Beobachter verzeichnete während der Umstellung
+auf 2304 MiB insgesamt 357 erfolgreiche Health-Abfragen
+und erkannte beide API-Replikas. Während des späteren
+OOMKilled lief der Beobachter nicht mehr.
+
+Anschließend wurden die ursprünglichen Speicherwerte
+(requests: 3Gi, limits: 4Gi) wiederhergestellt.
+Alle Deployments waren danach wieder vollständig verfügbar.
 
 #### **3.3**
 
