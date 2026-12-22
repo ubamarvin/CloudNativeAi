@@ -671,7 +671,7 @@ Die Buchung für O-108 am 2026-12-25 um 14:00 für die Lerngruppe Test4 wurde er
   Sitzung test4 · fertig
 ```
 
-Die wartende Sitzung überstand den Neustart, weil ihr Checkpoint in Valkey lag. Der erste Bestätigungsversuch brach an der Verbindung ab; der nächste war erfolgreich. Eine Beobachterausgabe während dieses Neustarts liegt hier noch nicht vor.
+Die wartende Sitzung überstand den Neustart, weil ihr Checkpoint in Valkey lag. Der erste Bestätigungsversuch brach an der Verbindung ab; der nächste war erfolgreich. Für diesen ursprünglichen Lauf liegt keine Beobachterausgabe vor; der Wiederholungsversuch mit Beobachter steht unten.
 
 **Valkey-Pod löschen:**
 
@@ -698,7 +698,66 @@ Die Buchung für O-108 am 25. Dezember 2026 um 15:45 für die Lerngruppe Test5 w
   Sitzung test5 · fertig
 ```
 
-Die wartende Sitzung war auch nach dem Neustart von Valkey vorhanden und konnte bestätigt werden. Valkey schreibt seine Änderungen per Append-only-Datei auf das PVC und lädt sie beim Neustart wieder. Der API-Pod blieb bestehen, daher musste die Portweiterleitung nicht neu gestartet werden. Eine Beobachterausgabe während dieses Versuchs liegt hier noch nicht vor.
+Die wartende Sitzung war auch nach dem Neustart von Valkey vorhanden und konnte bestätigt werden. Valkey schreibt seine Änderungen per Append-only-Datei auf das PVC und lädt sie beim Neustart wieder. Der API-Pod blieb bestehen, daher musste die Portweiterleitung nicht neu gestartet werden. Für diesen ursprünglichen Lauf liegt keine Beobachterausgabe vor; der Wiederholungsversuch mit Beobachter steht unten.
+
+
+**Wiederholung mit Beobachter am 22.12.2026:** Beide Sitzungen warteten vor dem jeweiligen Neustart auf `raum_buchen`. Der Beobachter fragte 180 Sekunden lang den API-Endpunkt `/health` über den Service ab; dieser Endpunkt prüft nicht selbst die Valkey-Verbindung.
+
+API-Pods: Die Sitzung `beob-api-311` wartete auf die Buchung von O-108 am 08.01.2027 um 11:30 für `BeobApi`. Beide API-Pods wurden mit `kubectl delete pod -l app=campus-api` gelöscht und das Deployment wurde wieder bereit. Der Beobachter meldete:
+
+```text
+   0.0 s  neuer Pod antwortet: campus-api-54cdc69b6c-7c46r (Version 1.1)
+   0.0 s  [200] Version 1.1
+   0.5 s  neuer Pod antwortet: campus-api-54cdc69b6c-fkblf (Version 1.1)
+   7.7 s  FEHLER URLError: <urlopen error [Errno 111] Connection refused>
+  11.7 s  FEHLER URLError: <urlopen error timed out>
+  12.2 s  FEHLER URLError: <urlopen error [Errno 111] Connection refused>
+  15.3 s  neuer Pod antwortet: campus-api-54cdc69b6c-rx52q (Version 1.1)
+  15.3 s  [200] Version 1.1
+  16.8 s  neuer Pod antwortet: campus-api-54cdc69b6c-7dpf5 (Version 1.1)
+
+Abfragen: {'ok': 324, 'Fehler': 9} · Pods gesehen: 4
+pod "beobachten-api311" deleted from campus namespace
+```
+
+Nach dem Neustart wurde die Sitzung bestätigt:
+
+```text
+$ python3 app/frag.py --url http://127.0.0.1:18004 --sitzung beob-api-311 --bestaetigen
+[200] Pod campus-api-54cdc69b6c-7dpf5 · Version 1.1 · 19.99 s · 2 Modellaufrufe gesamt
+  → raum_buchen({'raum': 'O-108', 'datum': '2027-01-08', 'uhrzeit': '11:30', 'name': 'BeobApi'})
+  ← Buchung erfolgreich: O-108 am 2027-01-08 um 11:30 für BeobApi.
+
+Die Buchung für O-108 am 2027-01-08 um 11:30 für die Lerngruppe BeobApi wurde erfolgreich gestellt.
+
+  Sitzung beob-api-311 · fertig
+```
+
+Valkey-Pod: Die Sitzung `beob-valkey-311` wartete auf die Buchung von O-108 am 08.01.2027 um 15:45 für `BeobValkey`. Der Valkey-Pod wurde mit `kubectl delete pod -l app=zustand` gelöscht; danach meldeten Valkey-, API- und MCP-Deployment einen erfolgreichen Rollout. Der Beobachter meldete:
+
+```text
+   0.1 s  neuer Pod antwortet: campus-api-54cdc69b6c-rx52q (Version 1.1)
+   0.1 s  [200] Version 1.1
+   0.6 s  neuer Pod antwortet: campus-api-54cdc69b6c-7dpf5 (Version 1.1)
+
+Abfragen: {'ok': 345} · Pods gesehen: 2
+pod "beobachten-valkey311" deleted from campus namespace
+```
+
+Nach dem Neustart wurde die Sitzung bestätigt:
+
+```text
+$ python3 app/frag.py --url http://127.0.0.1:18004 --sitzung beob-valkey-311 --bestaetigen
+[200] Pod campus-api-54cdc69b6c-7dpf5 · Version 1.1 · 19.48 s · 2 Modellaufrufe gesamt
+  → raum_buchen({'raum': 'O-108', 'datum': '2027-01-08', 'uhrzeit': '15:45', 'name': 'BeobValkey'})
+  ← Buchung erfolgreich: O-108 am 2027-01-08 um 15:45 für BeobValkey.
+
+Die Buchung für O-108 am 2027-01-08 um 15:45 für die Lerngruppe BeobValkey wurde erfolgreich gestellt.
+
+  Sitzung beob-valkey-311 · fertig
+```
+
+Beim Löschen beider API-Pods beobachtete der Client des Health-Checks neun Fehler und anschließend Antworten der neuen Pods; die wartende Sitzung blieb in Valkey erhalten. Beim Valkey-Neustart beobachtete `/health` keine Fehler, und die Sitzung konnte nach Wiederherstellung des Speichers bestätigt werden. Da `/health` Valkey nicht prüft und nur zweimal pro Sekunde abfragt, belegt dies keine ununterbrochene Verfügbarkeit modell- oder speicherabhängiger Anfragen während des Neustarts.
 
 #### 3.1.2
 
@@ -771,7 +830,7 @@ Mit Request und Limit `2304Mi` startete der Server:
 | Nach Start | 1.989.758.976 | 411.586.560 |
 | Während Last | 2.106.687.488 | 295.780.352 |
 
-Der Lastlauf mit echter Anfrage (`-n 4 --ohne-cache -r 2`) lieferte im Warmlauf eine TTFT von 129,546 s und 33 Token in 178,25 s. Der weitere Lauf wurde wegen der langen Laufzeit abgebrochen. Beim anschließenden Lauf mit `-n 8 -r 1 --max-tokens 256` war auch nach 180 Sekunden der Warmlauf nicht abgeschlossen; die Zeitgrenze beendete ihn, bevor die acht parallelen Anfragen nachweislich ausgeführt wurden. Während der beobachteten Messungen blieb der Pod `1/1 Running` ohne Neustarts; ein OOM unter Last wurde nicht beobachtet. Die unvollständigen Lastläufe belegen nicht, dass 2304 MiB dauerhaft ausreichen.
+Der Lastlauf mit echter Anfrage (`-n 4 --ohne-cache -r 2`) lieferte im Warmlauf eine TTFT von 129,546 s und 33 Token in 178,25 s. Der weitere Lauf wurde wegen der langen Laufzeit abgebrochen. Beim anschließenden Lauf mit `-n 8 -r 1 --max-tokens 256` war auch nach 180 Sekunden der Warmlauf nicht abgeschlossen; die Zeitgrenze beendete ihn, bevor die acht parallelen Anfragen nachweislich ausgeführt wurden. Während der beobachteten Messungen blieb der Pod `1/1 Running` ohne Neustarts; ein OOM unter Last wurde nicht beobachtet. Die unvollständigen Lastläufe belegen nicht, dass 2304 MiB dauerhaft ausreichen. Die verfügbare Hardware (ThinkPad T570, i5-7300U, 7,6 GiB RAM mit Swap) bewältigte die vorgesehenen Lastläufe in der verfügbaren Messzeit nicht: Der erste Warmlauf dauerte bereits 178 Sekunden und der zweite war nach 180 Sekunden noch nicht beendet. Das zeigt eine praktische Ressourcen- und Zeitgrenze bei diesem Versuch, beweist aber nicht, dass der Test auf dem Rechner grundsätzlich unmöglich ist.
 
 **3. Erklärung und Wiederherstellung**
 
