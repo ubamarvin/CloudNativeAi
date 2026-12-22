@@ -1,0 +1,19 @@
+Server: http://localhost:18081   Modell: (nicht angegeben)
+1 parallel x 1 Runden, max_tokens 64, Temperatur 0.0, feste Länge
+  Runde 1: 1 Anfrage(n), 64 Token in 26.90 s
+
+Runde   TTFT s  TPOT ms  Gesamt s  Token  Token/s  Prompt  Cache
+    1    7.941    300.9     26.90     64      2.4      67      3
+
+Kennzahl                   p50       p90    Mittel       Max
+TTFT [s]                 7.941     7.941     7.941     7.941
+TPOT [ms/Token]          300.9     300.9     300.9     300.9
+Gesamtzeit [s]           26.90     26.90     26.90     26.90
+Output-Token                64        64        64        64
+Token/s je Anfrage         2.4       2.4       2.4       2.4
+
+Anfragen: 1   Output-Token: 64   Messzeit: 26.90 s
+Gesamtdurchsatz: 2.4 Token/s
+Token gezählt über: usage vom Server
+Prompt-Token je Anfrage: 67 bis 67, davon aus dem Cache: 3 bis 3
+Prefill auf dem Server (timings.prompt_ms) p50: 7.530 s

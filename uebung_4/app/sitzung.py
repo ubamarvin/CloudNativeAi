@@ -17,6 +17,7 @@ Frameworks wie LangGraph nennen das "Checkpointer". Mehr ist es nicht.
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from speicher import verbindung
 
 ORDNER = Path("sitzungen")
 MAX_NACHRICHTEN = 20  # Kurzzeit-Fenster: so viele Nachrichten sieht das Modell höchstens
@@ -41,6 +42,11 @@ def pfad(sitzungs_id: str) -> Path:
 
 
 def speichern(sitzung: Sitzung) -> Path:
+
+    r = verbindung();
+    if r is not None:
+        r.set(f"sitzung:{sitzung.id}", json.dumps(asdict(sitzung), ensure_ascii=False))
+        return pfad(sitzung.id)
     
     ORDNER.mkdir(parents=True, exist_ok=True)
 
@@ -61,6 +67,10 @@ def speichern(sitzung: Sitzung) -> Path:
 
 
 def laden(sitzungs_id: str) -> Sitzung | None:
+    r = verbindung()
+    if r is not None:
+        daten = r.get(f"sitzung:{sitzungs_id}")
+        return Sitzung(**json.loads(daten)) if daten is not None else None
     
     dateipfad = pfad(sitzungs_id)
 

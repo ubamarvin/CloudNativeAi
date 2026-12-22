@@ -7,12 +7,14 @@ unser Agent, aber genauso Claude Desktop, Cursor oder der MCP Inspector.
 Transport: Streamable HTTP unter http://<host>:8000/mcp
 
 Die Daten sind ausgedacht und liegen in belegung.json und speiseplan.json.
-Buchungen landen nur im Arbeitsspeicher und sind nach einem Neustart weg.
+Buchungen liegen bei konfiguriertem Valkey im gemeinsamen Speicher,
+ansonsten im lokalen Arbeitsspeicher.
 """
 
 import json
 import os
 import re
+import redis
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -31,7 +33,10 @@ WOCHENTAGE = ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samsta
 # Buchungen von Studierenden: {(raum, datum, slot): name}
 buchungen: dict[tuple[str, str, str], str] = {}
 
-mcp = FastMCP("campus", host="0.0.0.0", port=8000)
+redis_url = os.environ.get("REDIS_URL")
+speicher = redis.Redis.from_url(redis_url, decode_responses=True) if redis_url else None
+
+mcp = FastMCP("campus", host="0.0.0.0", port=8000, stateless_http=True)
 
 
 def _wochentag(datum: str) -> str:
@@ -78,9 +83,15 @@ def _belegt(raum: str, datum: str) -> dict[str, str]:
     """Alle belegten Slots eines Raums an einem Datum, mit Grund."""
     plan = BELEGUNG["raeume"].get(raum, {})
     belegt = dict(plan.get(_wochentag(datum), {}))
-    for (r, d, slot), name in buchungen.items():
-        if r == raum and d == datum:
-            belegt[slot] = f"gebucht von {name}"
+    if speicher is not None:
+        for key in speicher.scan_iter(f"buchung:{raum}:{datum}:*"):
+            name = speicher.get(key)
+            if name is not None:
+                belegt[key.removeprefix(f"buchung:{raum}:{datum}:")] = f"gebucht von {name}"
+    else:
+        for (r, d, slot), name in buchungen.items():
+            if r == raum and d == datum:
+                belegt[slot] = f"gebucht von {name}"
     return belegt
 
 
@@ -136,7 +147,7 @@ def raum_buchen(raum: str, datum: str, uhrzeit: str, name: str) -> str:
     name: Name der Person oder Lerngruppe, für die gebucht wird
 
     Prüft die Verfügbarkeit und speichert die Buchung.
-    Bereits belegte Zeitfenster können nicht erneut gebucht werden.
+    Eine erneute Buchung für denselben Namen bestätigt die bestehende Buchung.
     """
 
     # Raum überprüfen
@@ -167,6 +178,11 @@ def raum_buchen(raum: str, datum: str, uhrzeit: str, name: str) -> str:
     if not name:
         return "Fehler: Ein Name für die Buchung muss angegeben werden."
 
+    key = f"buchung:{raum}:{datum}:{uhrzeit}"
+    vorhanden = speicher.get(key) if speicher is not None else buchungen.get((raum, datum, uhrzeit))
+    if vorhanden == name:
+        return f"Buchung erfolgreich: {raum} am {datum} um {uhrzeit} für {name}."
+
     # Bereits belegte Zeitfenster ermitteln
     belegt = _belegt(raum, datum)
 
@@ -180,7 +196,13 @@ def raum_buchen(raum: str, datum: str, uhrzeit: str, name: str) -> str:
         )
 
     # Buchung speichern
-    buchungen[(raum, datum, uhrzeit)] = name
+    if speicher is not None:
+        if not speicher.set(key, name, nx=True):
+            if speicher.get(key) == name:
+                return f"Buchung erfolgreich: {raum} am {datum} um {uhrzeit} für {name}."
+            return f"Fehler: {raum} ist am {datum} um {uhrzeit} bereits belegt."
+    else:
+        buchungen[(raum, datum, uhrzeit)] = name
 
     return (
         f"Buchung erfolgreich: {raum} am {datum} "
@@ -207,11 +229,24 @@ def mensa_speiseplan(datum: str) -> str:
     return f"Mensa am {tag}, {datum}:\n" + "\n".join(f"- {g}" for g in gerichte)
 
 
+@mcp.custom_route("/health", methods=["GET"])
+async def health(request: Request) -> PlainTextResponse:
+    try:
+        if speicher is not None:
+            speicher.ping()
+    except redis.RedisError:
+        return PlainTextResponse("Speicher nicht erreichbar", status_code=503)
+    return PlainTextResponse("ok")
+
+
 @mcp.custom_route("/zuruecksetzen", methods=["POST"])
 async def zuruecksetzen(request: Request) -> PlainTextResponse:
     """Kein Werkzeug, nur für messen.py: alle Buchungen löschen,
     damit jede Messung mit derselben Raumbelegung startet."""
     buchungen.clear()
+    if speicher is not None:
+        for key in speicher.scan_iter("buchung:*"):
+            speicher.delete(key)
     return PlainTextResponse("ok")
 
 

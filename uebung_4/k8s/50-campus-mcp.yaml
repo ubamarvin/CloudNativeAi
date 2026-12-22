@@ -5,8 +5,8 @@
 # ConfigMap, ein eigenes Image mit Versionsnummer, später zwei Replikas.
 #
 # Image bauen und laden (im Ordner uebung_4):
-#   docker build -t cnai-campus-mcp:4.0 campus_mcp
-#   kind load docker-image cnai-campus-mcp:4.0 --name cnai
+#   docker build -t cnai-campus-mcp:4.1 campus_mcp
+#   kind load docker-image cnai-campus-mcp:4.1 --name cnai
 #
 # Anwenden: kubectl apply -f k8s/50-campus-mcp.yaml
 
@@ -18,7 +18,7 @@ metadata:
   labels:
     app: campus-mcp
 spec:
-  replicas: 1      # Teil 2: auf 2 erhöhen
+  replicas: 2      # Teil 2: auf 2 erhöhen
   selector:
     matchLabels:
       app: campus-mcp
@@ -29,7 +29,7 @@ spec:
     spec:
       containers:
         - name: campus-mcp
-          image: cnai-campus-mcp:4.0
+          image: cnai-campus-mcp:4.1
           imagePullPolicy: IfNotPresent
 
           # TODO 1b: Einstellungen aus der ConfigMap
@@ -42,18 +42,19 @@ spec:
             - containerPort: 8000
               name: mcp
 
-          # TODO 1b: Prüft, ob der Server Verbindungen
-          # auf Port 8000 annehmen kann.
+          # Der Endpunkt prüft bei konfiguriertem Speicher auch Valkey.
           readinessProbe:
-            tcpSocket:
-              port: 8000
+            httpGet:
+              path: /health
+              port: mcp
             periodSeconds: 5
 
           # TODO 1b: Prüft, ob der Server noch erreichbar ist.
           # Bei wiederholten Fehlern wird der Container neu gestartet.
           livenessProbe:
-            tcpSocket:
-              port: 8000
+            httpGet:
+              path: /health
+              port: mcp
             periodSeconds: 10
 
           # TODO 1b: Ressourcenbedarf und maximale

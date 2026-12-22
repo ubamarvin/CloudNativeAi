@@ -20,6 +20,8 @@ import json
 import os
 from datetime import date
 from pathlib import Path
+from speicher import verbindung
+
 
 from werkzeuge import Werkzeug
 
@@ -34,12 +36,22 @@ def heute_iso() -> str:
 
 def laden() -> list[dict]:
     """Alle gespeicherten Fakten, als Liste von {"fakt": ..., "erstellt": ...}."""
+    r = verbindung()
+    if r is not None:
+        daten = r.get("memory")
+        return json.loads(daten) if daten is not None else []
+    
     if not DATEI.exists():
         return []
     return json.loads(DATEI.read_text(encoding="utf-8"))
 
 
 def speichern(fakten: list[dict]) -> None:
+    r = verbindung()
+    if r is not None:
+        r.set("memory", json.dumps(fakten, ensure_ascii=False))
+        return
+    
     DATEI.write_text(json.dumps(fakten, ensure_ascii=False, indent=1), encoding="utf-8")
 
 

@@ -17,7 +17,7 @@ metadata:
   labels:
     app: campus-api
 spec:
-  replicas: 1      # Teil 2: auf 2 erhöhen
+  replicas: 2      # Teil 2: auf 2 erhöhen
 
   # TODO 1c: Rolling Update ohne geplanten Ausfall.
   # Ein zusätzlicher Pod darf gestartet werden.
@@ -43,7 +43,7 @@ spec:
 
       containers:
         - name: api
-          image: cnai-app:4.0
+          image: cnai-app:4.2
           imagePullPolicy: IfNotPresent
           args: ["api.py"]
 
